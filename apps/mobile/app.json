@@ -15,7 +15,7 @@
       },
       "permissions": ["CAMERA", "READ_EXTERNAL_STORAGE"]
     },
-    "plugins": ["expo-sqlite", "expo-secure-store"],
+    "plugins": ["expo-secure-store"],
     "extra": {
       "eas": {
         "projectId": "00000000-0000-0000-0000-000000000000"
