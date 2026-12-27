@@ -69,7 +69,7 @@ jobs:
 
       - name: Install mobile deps
         working-directory: apps/mobile
-        run: npm install --no-audit --no-fund --legacy-peer-deps
+        run: npm install --no-audit --no-fund --legacy-peer-deps --install-links
 
       - name: Prebuild Android project
         working-directory: apps/mobile
@@ -88,6 +88,8 @@ jobs:
       - name: Publish Android build failure details
         if: failure()
         run: |
+          ERROR=$(tail -n 80 apps/mobile/build.log 2>/dev/null | tr '\n' ' ' | cut -c1-6000)
+          echo "::error title=Android build failed::$ERROR"
           echo "### Android build failed" >> "$GITHUB_STEP_SUMMARY"
           tail -n 150 apps/mobile/build.log >> "$GITHUB_STEP_SUMMARY" || true
 
