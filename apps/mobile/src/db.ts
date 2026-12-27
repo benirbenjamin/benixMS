@@ -5,7 +5,7 @@ import {
   type SyncOperation,
   type SyncPullResponse,
   type SyncTransport,
-} from '@benixms/shared';
+} from '@benixms/shared/sync';
 import { api } from './api';
 
 const SCHEMA = `
