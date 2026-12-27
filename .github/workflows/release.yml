@@ -78,6 +78,17 @@ jobs:
           EXPO_PUBLIC_API_URL: ${{ vars.API_URL || 'http://10.0.2.2:4000' }}
         run: npx expo prebuild --platform android --no-install
 
+      - name: Ensure splash color resource
+        working-directory: apps/mobile
+        run: |
+          FILE=android/app/src/main/res/values/colors.xml
+          mkdir -p android/app/src/main/res/values
+          if [ ! -f "$FILE" ]; then
+            printf '<resources><color name="splashscreen_background">#1f4fe6</color></resources>\n' > "$FILE"
+          elif ! grep -q splashscreen_background "$FILE"; then
+            sed -i 's|</resources>|    <color name="splashscreen_background">#1f4fe6</color></resources>|' "$FILE"
+          fi
+
       - name: Build release APK
         working-directory: apps/mobile/android
         run: |
