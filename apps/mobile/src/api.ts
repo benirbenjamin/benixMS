@@ -1,0 +1,37 @@
+import * as SecureStore from 'expo-secure-store';
+import { BenixClient, type AuthTokens } from '@benixms/api-client';
+
+const TOKEN_KEY = 'benixms_tokens';
+
+let cached: AuthTokens | null = null;
+
+export async function loadTokens(): Promise<AuthTokens | null> {
+  if (cached) return cached;
+  try {
+    const raw = await SecureStore.getItemAsync(TOKEN_KEY);
+    cached = raw ? (JSON.parse(raw) as AuthTokens) : null;
+  } catch {
+    cached = null;
+  }
+  return cached;
+}
+
+export async function saveTokens(tokens: AuthTokens | null): Promise<void> {
+  cached = tokens;
+  try {
+    if (tokens) await SecureStore.setItemAsync(TOKEN_KEY, JSON.stringify(tokens));
+    else await SecureStore.deleteItemAsync(TOKEN_KEY);
+  } catch {
+    // ignore storage errors on unsupported platforms
+  }
+}
+
+export const API_URL = 'http://10.0.2.2:4000';
+
+export const api = new BenixClient({
+  baseUrl: API_URL,
+  getTokens: () => cached,
+  onTokens: (t) => {
+    void saveTokens(t);
+  },
+});

@@ -1,0 +1,118 @@
+import cookieParser from 'cookie-parser';
+import cors from 'cors';
+import express from 'express';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import { pinoHttp } from 'pino-http';
+import { createBusinessSchema } from '@benixms/shared';
+import { config } from './config.js';
+import { logger } from './logger.js';
+import { ApiError, errorHandler, notFoundHandler } from './lib/errors.js';
+import { asyncHandler, created, ok } from './lib/http.js';
+import { toPlain } from './lib/serialize.js';
+import { auditMutations } from './middleware/audit.js';
+import { requireAuth, requireBusiness } from './middleware/auth.js';
+import { createBusiness, listBusinesses } from './services/business.service.js';
+import { completeSubscriptionPayment, listPublicPlans } from './services/subscription.service.js';
+import { verifyWebhookSignature } from './services/benixpay.service.js';
+import adminRouter from './routes/admin.routes.js';
+import authRouter from './routes/auth.routes.js';
+import businessRouter from './routes/business.routes.js';
+
+export function createApp() {
+  const app = express();
+  app.set('trust proxy', 1);
+
+  app.use(helmet({ crossOriginResourcePolicy: false }));
+  app.use(
+    cors({
+      origin(origin, callback) {
+        if (!origin) return callback(null, true);
+        const allowed = [
+          config.appUrl,
+          'http://localhost:5173',
+          'http://localhost:8081',
+          'http://tauri.localhost',
+          'https://tauri.localhost',
+        ];
+        if (!config.isProd || allowed.includes(origin)) return callback(null, true);
+        return callback(new ApiError(403, 'CORS_BLOCKED', `Origin not allowed: ${origin}`));
+      },
+      credentials: true,
+    }),
+  );
+  app.use(pinoHttp({ logger }));
+  app.use(
+    express.json({
+      limit: '15mb',
+      verify: (req, _res, buf) => {
+        (req as unknown as { rawBody?: string }).rawBody = buf.toString('utf8');
+      },
+    }),
+  );
+  app.use(cookieParser());
+
+  app.use(
+    '/api',
+    rateLimit({ windowMs: 15 * 60 * 1000, limit: 1000, standardHeaders: true, legacyHeaders: false }),
+  );
+  app.use(auditMutations);
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ data: { status: 'ok', time: new Date().toISOString() } });
+  });
+
+  app.get(
+    '/api/plans',
+    asyncHandler(async (_req, res) => ok(res, toPlain(await listPublicPlans()))),
+  );
+
+  app.use('/api/auth', authRouter);
+
+  // BenixPay webhook (signature verified when BENIXPAY_WEBHOOK_SECRET is set).
+  app.post(
+    '/api/webhooks/benixpay',
+    asyncHandler(async (req, res) => {
+      const raw = (req as unknown as { rawBody?: string }).rawBody ?? JSON.stringify(req.body ?? {});
+      const signature = (req.headers['x-benixpay-signature'] ?? req.headers['x-signature']) as
+        | string
+        | undefined;
+      if (config.benixpay.webhookSecret && !verifyWebhookSignature(raw, signature)) {
+        throw new ApiError(401, 'INVALID_SIGNATURE', 'Invalid webhook signature');
+      }
+      const body = (req.body ?? {}) as Record<string, any>;
+      const reference = body.reference ?? body.payment_reference ?? body.data?.reference;
+      const status = String(body.status ?? body.data?.status ?? '').toUpperCase();
+      if (reference && ['PAID', 'SUCCESS', 'SUCCESSFUL', 'COMPLETED'].includes(status)) {
+        await completeSubscriptionPayment(String(reference), body);
+      }
+      return ok(res, { received: true });
+    }),
+  );
+
+  // Business list/create (user-level)
+  app.get(
+    '/api/businesses',
+    requireAuth,
+    asyncHandler(async (req, res) => ok(res, toPlain(await listBusinesses(req.user!.id)))),
+  );
+
+  app.post(
+    '/api/businesses',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const input = createBusinessSchema.parse(req.body);
+      const business = await createBusiness(req.user!.id, input);
+      return created(res, toPlain(business));
+    }),
+  );
+
+  // Business-scoped routes (tenant isolation enforced by requireBusiness)
+  app.use('/api/businesses/:businessId', requireAuth, requireBusiness, businessRouter);
+
+  app.use('/api/admin', adminRouter);
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+  return app;
+}

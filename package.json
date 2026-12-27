@@ -1,0 +1,26 @@
+{
+  "name": "benixms",
+  "version": "1.0.0",
+  "private": true,
+  "description": "BenixMS - AI-powered Stock & Business Management SaaS",
+  "workspaces": [
+    "packages/*",
+    "apps/server",
+    "apps/web"
+  ],
+  "scripts": {
+    "build:shared": "npm run build -w @benixms/i18n && npm run build -w @benixms/shared && npm run build -w @benixms/api-client",
+    "build:server": "npm run build -w @benixms/server",
+    "build:web": "npm run build -w @benixms/web",
+    "build": "npm run build:shared && npm run build:server && npm run build:web",
+    "test": "npm run test -w @benixms/shared && npm run test -w @benixms/server",
+    "dev:server": "npm run dev -w @benixms/server",
+    "dev:web": "npm run dev -w @benixms/web",
+    "db:generate": "npm run db:generate -w @benixms/server",
+    "db:migrate": "npm run db:migrate -w @benixms/server",
+    "db:seed": "npm run db:seed -w @benixms/server"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

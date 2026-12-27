@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "BenixMS",
+    "slug": "benixms",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "android": {
+      "package": "ms.benix.app",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#1f4fe6"
+      },
+      "permissions": ["CAMERA", "READ_EXTERNAL_STORAGE"]
+    },
+    "plugins": ["expo-sqlite", "expo-secure-store"],
+    "extra": {
+      "eas": {
+        "projectId": "00000000-0000-0000-0000-000000000000"
+      }
+    }
+  }
+}

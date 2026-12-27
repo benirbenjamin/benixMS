@@ -1,0 +1,5 @@
+-- AlterTable
+ALTER TABLE "Business"
+  ADD COLUMN IF NOT EXISTS "suspended" BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS "suspendedAt" TIMESTAMP(3),
+  ADD COLUMN IF NOT EXISTS "suspendedReason" TEXT;
