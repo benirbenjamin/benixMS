@@ -88,8 +88,11 @@ jobs:
       - name: Publish Android build failure details
         if: failure()
         run: |
-          ERROR=$(tail -n 80 apps/mobile/build.log 2>/dev/null | tr '\n' ' ' | cut -c1-6000)
-          echo "::error title=Android build failed::$ERROR"
+          DETAIL=$(grep -A 40 "What went wrong" apps/mobile/build.log 2>/dev/null | tr '\n' ' ' | cut -c1-3500)
+          if [ -z "$DETAIL" ]; then
+            DETAIL=$(tail -n 60 apps/mobile/build.log 2>/dev/null | tr '\n' ' ' | tail -c 3500)
+          fi
+          echo "::error title=Android build failed::$DETAIL"
           echo "### Android build failed" >> "$GITHUB_STEP_SUMMARY"
           tail -n 150 apps/mobile/build.log >> "$GITHUB_STEP_SUMMARY" || true
 
