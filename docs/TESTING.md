@@ -23,7 +23,7 @@ npm run test -w @benixms/server
   - `sync.test.ts` — Windows purchase → Android, Android sale → Windows, idempotent duplicate
     prevention, offline pending preserved on network failure, conflict resolution with canonical state.
   - `ai-tools.test.ts` — tool descriptions + Zod schemas for sale/purchase/payment drafts and periods.
-- `@benixms/server`: **22 tests passing** (5 files)
+- `@benixms/server`: **27 tests passing** (6 files)
   - `periods.test.ts` — today/yesterday/week/month/last-month/year/custom bounds and previous-period.
   - `templates.test.ts` — rw/en/fr email rendering + HTML escaping + report template.
   - `ai-tools.test.ts` — tool definitions have JSON schema; cashier cannot create purchase draft;
@@ -31,7 +31,19 @@ npm run test -w @benixms/server
     unknown tool rejected.
   - `pdf.test.ts` — invoice PDF generation produces a valid `%PDF-` buffer.
   - `benixpay.test.ts` — unconfigured adapter refuses to call; webhook signature rejects unverified.
+  - `schedule.test.ts` — automated report schedule due logic (daily/Monday/monthly).
 - `npm run build` — shared packages, server, and web app all compile cleanly.
+
+## Finalization additions covered by build/tests
+
+- Backend: mutation audit logging, notifications (low stock, subscription, overdue debts,
+  low-stock digest), scheduled report emails per `ReportSchedule`, plan limits for branches / devices /
+  AI requests, business suspend/reactivate, data export + backup records, sync status endpoint,
+  global API rate limiting.
+- API client: export/backups, report schedules, sync status, admin suspend + email retry.
+- Web: Notifications page, sale returns, stock transfers, data export, automated report schedules,
+  admin suspend/reactivate.
+- CI workflow added at `.github/workflows/ci.yml`.
 
 ## Database-backed tests
 

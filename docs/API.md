@@ -72,6 +72,8 @@ on failure. Business-scoped routes require `Authorization: Bearer <accessToken>`
 - `GET /reports/summary.pdf` · `GET /reports/summary.xlsx`
 - `POST /reports/email` (recipients[])
 - `GET /reports/low-stock`
+- `GET /report-schedules` · `POST /report-schedules` · `PATCH /report-schedules/:scheduleId` · `DELETE /report-schedules/:scheduleId`
+- `GET /export` (full business JSON export; records a backup) · `GET /backups`
 
 ### AI assistant
 - `POST /ai/chat` — `{ conversationId?, message, language? }` → `{ conversationId, message, drafts[], toolCalls[] }`
@@ -83,6 +85,7 @@ on failure. Business-scoped routes require `Authorization: Bearer <accessToken>`
 ### Sync (offline devices)
 - `POST /sync/push` — `{ deviceId, operations[] }` → per-operation `applied|duplicate|conflict|failed`
 - `GET /sync/pull?deviceId=...&since=<ISO>` → changes since cursor + new cursor
+- `GET /sync/status?deviceId=...` → last sync + 2-day interval policy status
 
 ### Subscription & notifications
 - `GET /subscription` — status, plan, access, limits, signed entitlement
@@ -94,10 +97,13 @@ on failure. Business-scoped routes require `Authorization: Bearer <accessToken>`
 - `GET /overview` · `GET /businesses` · `GET /payments` · `GET /emails` · `GET /ai-usage`
 - `GET /audit-logs` · `POST /smtp/test`
 - `POST /plans` · `PATCH /plans/:planId`
+- `PATCH /businesses/:businessId/suspend` — `{ suspended, reason? }`
+- `POST /emails/:emailLogId/retry` — requeue a failed email
 
 ### Common error codes
 `UNAUTHENTICATED`, `INVALID_TOKEN`, `FORBIDDEN`, `VALIDATION_ERROR`, `NOT_FOUND`,
 `INSUFFICIENT_STOCK`, `CUSTOMER_REQUIRED_FOR_CREDIT`, `CREDIT_LIMIT_EXCEEDED`,
-`UNIT_CONVERSION_MISSING`, `SUBSCRIPTION_EXPIRED` (402), `PLAN_LIMIT` (402),
+`UNIT_CONVERSION_MISSING`, `SUBSCRIPTION_EXPIRED` (402), `PLAN_LIMIT` (402), `DEVICE_LIMIT` (402),
+`ACCOUNT_SUSPENDED` (403), `SCHEDULE_NOT_FOUND`,
 `AI_NOT_CONFIGURED` (503), `VISION_NOT_CONFIGURED` (503), `BENIXPAY_NOT_CONFIGURED` (503),
 `DRAFT_EXPIRED`.

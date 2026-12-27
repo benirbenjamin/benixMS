@@ -15,7 +15,7 @@ monorepo — **do not regenerate the project**; extend and complete it.
   AI assistant with draft→confirm, offline sync endpoints, subscriptions + grace period, Resend SMTP
   queue, admin API), React/Vite web app, Tauri shell + SQLite offline adapter, Expo app + SQLite
   sync adapter.
-- Verified green: `npm run build:server`, `npm run build:web`, and **65 tests** (43 shared + 22
+- Verified green: `npm run build:server`, `npm run build:web`, and **70 tests** (43 shared + 27
   server). Initial Prisma migration exists at `apps/server/prisma/migrations/0_init/migration.sql`.
 - **Not done yet**: no git commits, no CI, no deployment, no real-Postgres run, Tauri/EAS toolchains
   not installed, installers not produced, several backend features are partial (see Phase 1).
