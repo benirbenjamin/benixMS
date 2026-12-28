@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "description": "BenixMS - AI-powered Stock & Business Management SaaS",
+  "type": "module",
   "workspaces": [
     "packages/*",
     "apps/server",
@@ -13,6 +14,7 @@
     "build:server": "npm run build -w @benixms/server",
     "build:web": "npm run build -w @benixms/web",
     "build": "npm run build:shared && npm run build:server && npm run build:web",
+    "vercel-build": "npm run build:shared && npm run db:generate && npm run build:server && npm run db:deploy -w @benixms/server && npm run db:seed && npm run build:web",
     "test": "npm run test -w @benixms/shared && npm run test -w @benixms/server",
     "dev:server": "npm run dev -w @benixms/server",
     "dev:web": "npm run dev -w @benixms/web",

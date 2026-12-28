@@ -25,6 +25,7 @@ export const config = {
     refreshDays: Number(env.REFRESH_TOKEN_TTL_DAYS ?? 30),
   },
   entitlementSecret: env.ENTITLEMENT_SIGNING_SECRET ?? 'dev-entitlement-secret-change-me',
+  cronSecret: env.CRON_SECRET ?? '',
   deepseek: {
     apiKey: env.DEEPSEEK_API_KEY ?? '',
     baseUrl: env.DEEPSEEK_BASE_URL ?? 'https://api.deepseek.com',

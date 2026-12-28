@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "installCommand": "npm install --include=dev --no-audit --no-fund",
+  "buildCommand": "npm run vercel-build",
+  "outputDirectory": "apps/web/dist",
+  "functions": {
+    "api/index.js": {
+      "maxDuration": 30,
+      "includeFiles": "{apps/server/dist/**,apps/server/package.json,packages/*/dist/**,packages/*/package.json,node_modules/.prisma/**,node_modules/pdfkit/js/data/**}"
+    }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ],
+  "crons": [
+    { "path": "/api/cron", "schedule": "0 1 * * *" }
+  ]
+}

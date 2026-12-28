@@ -39,7 +39,7 @@ export async function queueEmail(input: QueueEmailInput) {
     vars: input.vars,
     businessName: input.businessName,
   });
-  return prisma.emailLog.create({
+  const log = await prisma.emailLog.create({
     data: {
       businessId: input.businessId ?? undefined,
       toEmail: input.to,
@@ -53,6 +53,15 @@ export async function queueEmail(input: QueueEmailInput) {
       attachments: (input.attachments ?? undefined) as never,
     },
   });
+  // Serverless deployments have no background worker: try to deliver inline.
+  if (process.env.VERCEL === '1' && isSmtpConfigured()) {
+    try {
+      await processEmailQueue(10);
+    } catch {
+      // Keep it queued for the cron job.
+    }
+  }
+  return log;
 }
 
 export interface QueueResult {

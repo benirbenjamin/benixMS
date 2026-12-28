@@ -29,7 +29,7 @@ export async function saveTokens(tokens: AuthTokens | null): Promise<void> {
 declare const process: { env: Record<string, string | undefined> };
 
 // Set EXPO_PUBLIC_API_URL at build time to point at your deployed backend.
-export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://10.0.2.2:4000';
+export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'https://ms.benix.space';
 
 export const api = new BenixClient({
   baseUrl: API_URL,

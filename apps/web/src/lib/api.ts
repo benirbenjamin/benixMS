@@ -16,7 +16,9 @@ export function saveTokens(tokens: AuthTokens | null) {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
-export const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:4000';
+const fallbackUrl =
+  import.meta.env.PROD && typeof window !== 'undefined' ? window.location.origin : 'http://localhost:4000';
+export const API_URL = (import.meta.env.VITE_API_URL as string | undefined) || fallbackUrl;
 
 export const api = new BenixClient({
   baseUrl: API_URL,

@@ -15,6 +15,8 @@ import { requireAuth, requireBusiness } from './middleware/auth.js';
 import { createBusiness, listBusinesses } from './services/business.service.js';
 import { completeSubscriptionPayment, listPublicPlans } from './services/subscription.service.js';
 import { verifyWebhookSignature } from './services/benixpay.service.js';
+import { processEmailQueue } from './email/service.js';
+import { runScheduledJobs } from './workers/jobs.js';
 import adminRouter from './routes/admin.routes.js';
 import authRouter from './routes/auth.routes.js';
 import businessRouter from './routes/business.routes.js';
@@ -30,6 +32,8 @@ export function createApp() {
         if (!origin) return callback(null, true);
         const allowed = [
           config.appUrl,
+          'https://ms.benix.space',
+          'https://www.ms.benix.space',
           'http://localhost:5173',
           'http://localhost:8081',
           'http://tauri.localhost',
@@ -61,6 +65,22 @@ export function createApp() {
   app.get('/api/health', (_req, res) => {
     res.json({ data: { status: 'ok', time: new Date().toISOString() } });
   });
+
+  // Scheduler endpoint for Vercel Cron / external cron (protected by CRON_SECRET).
+  app.all(
+    '/api/cron',
+    asyncHandler(async (req, res) => {
+      if (!config.cronSecret) {
+        throw new ApiError(503, 'CRON_NOT_CONFIGURED', 'CRON_SECRET is not set on the server');
+      }
+      if (req.headers.authorization !== `Bearer ${config.cronSecret}`) {
+        throw new ApiError(401, 'UNAUTHORIZED', 'Invalid cron secret');
+      }
+      const email = await processEmailQueue(50);
+      await runScheduledJobs(new Date());
+      return ok(res, { email, ranAt: new Date().toISOString() });
+    }),
+  );
 
   app.get(
     '/api/plans',

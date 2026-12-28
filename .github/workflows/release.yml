@@ -35,7 +35,7 @@ jobs:
       - name: Build Tauri app (.exe / .msi)
         working-directory: apps/desktop
         env:
-          VITE_API_URL: ${{ vars.VITE_API_URL || 'http://localhost:4000' }}
+          VITE_API_URL: ${{ vars.VITE_API_URL || 'https://ms.benix.space' }}
         run: npx tauri build
 
       - name: Upload Windows installers
@@ -75,7 +75,7 @@ jobs:
         working-directory: apps/mobile
         env:
           CI: '1'
-          EXPO_PUBLIC_API_URL: ${{ vars.API_URL || 'http://10.0.2.2:4000' }}
+          EXPO_PUBLIC_API_URL: ${{ vars.API_URL || 'https://ms.benix.space' }}
         run: npx expo prebuild --platform android --no-install
 
       - name: Ensure splash color resource
