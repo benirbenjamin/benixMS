@@ -67,7 +67,7 @@ export class BenixClient {
 
   constructor(config: ApiClientConfig) {
     this.baseUrl = config.baseUrl.replace(/\/$/, '');
-    this.fetchImpl = config.fetchImpl ?? fetch;
+    this.fetchImpl = config.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.getTokens = config.getTokens;
     this.onTokens = config.onTokens;
     this.onUnauthorized = config.onUnauthorized;

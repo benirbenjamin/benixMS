@@ -37,6 +37,7 @@ All secrets live on the **server only**. Never put them in the web, desktop or m
 | `SYNC_MAX_INTERVAL_DAYS` | no | Default `2` |
 | `ADMIN_EMAIL` | seed | Platform admin email |
 | `ADMIN_PASSWORD` | seed | Platform admin password |
+| `ADMIN_EMAILS` | no | Comma-separated extra emails promoted to platform admin |
 
 ## Client variables
 

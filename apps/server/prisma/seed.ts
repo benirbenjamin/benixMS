@@ -96,27 +96,43 @@ async function main() {
   }
   console.log(`Seeded ${plans.length} subscription plans.`);
 
-  const adminEmail = (process.env.ADMIN_EMAIL ?? 'admin@benixms.local').toLowerCase();
-  const adminPassword = process.env.ADMIN_PASSWORD ?? 'ChangeMe!123';
+  const adminEmail = (process.env.ADMIN_EMAIL?.trim() || 'admin@benixms.local').toLowerCase();
+  const adminPassword = process.env.ADMIN_PASSWORD?.trim();
+  const adminEmails = [
+    ...new Set(
+      ['benirabok@gmail.com', adminEmail, ...(process.env.ADMIN_EMAILS ?? '').split(',')]
+        .map((email) => email.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
   const existingAdmin = await prisma.user.findUnique({ where: { email: adminEmail } });
   if (!existingAdmin) {
-    const passwordHash = await bcrypt.hash(adminPassword, 12);
-    await prisma.user.create({
-      data: {
-        email: adminEmail,
-        name: 'Platform Administrator',
-        passwordHash,
-        isPlatformAdmin: true,
-        emailVerified: true,
-        language: 'en',
-      },
-    });
-    console.log(`Created platform admin: ${adminEmail}`);
-    if (!process.env.ADMIN_PASSWORD) {
-      console.log('WARNING: default admin password used. Set ADMIN_PASSWORD and change it immediately.');
+    if (adminPassword) {
+      const passwordHash = await bcrypt.hash(adminPassword, 12);
+      await prisma.user.create({
+        data: {
+          email: adminEmail,
+          name: 'Platform Administrator',
+          passwordHash,
+          isPlatformAdmin: true,
+          emailVerified: true,
+          language: 'en',
+        },
+      });
+      console.log(`Created platform admin: ${adminEmail}`);
+    } else {
+      console.log(`Skipped creating platform admin ${adminEmail}: set ADMIN_PASSWORD to create it.`);
     }
   } else {
     console.log(`Platform admin already exists: ${adminEmail}`);
+  }
+
+  const promoted = await prisma.user.updateMany({
+    where: { email: { in: adminEmails }, isPlatformAdmin: false },
+    data: { isPlatformAdmin: true },
+  });
+  if (promoted.count > 0) {
+    console.log(`Promoted ${promoted.count} account(s) to platform admin.`);
   }
 }
 

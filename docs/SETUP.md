@@ -56,8 +56,9 @@ npm run db:migrate        # creates the initial migration and applies it
 npm run db:seed           # creates Starter/Pro/Business plans + platform admin
 ```
 
-The seed creates a platform administrator from `ADMIN_EMAIL` / `ADMIN_PASSWORD`
-(defaults: `admin@benixms.local` / `ChangeMe!123`). **Change this password immediately.**
+Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` to have the seed create a platform administrator
+(default email: `admin@benixms.local`; creation is skipped if `ADMIN_PASSWORD` is unset).
+Accounts listed in `ADMIN_EMAILS` are promoted to platform admin, including on registration.
 
 ## 6. Run
 

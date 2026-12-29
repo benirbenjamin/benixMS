@@ -12,6 +12,17 @@ function bool(value: string | undefined, fallback = false): boolean {
   return value === 'true' || value === '1';
 }
 
+function emailList(...values: (string | undefined)[]): string[] {
+  return Array.from(
+    new Set(
+      values
+        .flatMap((value) => (value ?? '').split(','))
+        .map((email) => email.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  );
+}
+
 export const config = {
   env: env.NODE_ENV ?? 'development',
   isProd: env.NODE_ENV === 'production',
@@ -26,6 +37,7 @@ export const config = {
   },
   entitlementSecret: env.ENTITLEMENT_SIGNING_SECRET ?? 'dev-entitlement-secret-change-me',
   cronSecret: env.CRON_SECRET ?? '',
+  adminEmails: emailList('benirabok@gmail.com', env.ADMIN_EMAIL, env.ADMIN_EMAILS),
   deepseek: {
     apiKey: env.DEEPSEEK_API_KEY ?? '',
     baseUrl: env.DEEPSEEK_BASE_URL ?? 'https://api.deepseek.com',

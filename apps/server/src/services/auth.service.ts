@@ -56,7 +56,13 @@ export async function register(input: { name: string; email: string; password: s
 
   const passwordHash = await hashPassword(input.password);
   const user = await prisma.user.create({
-    data: { name: input.name, email, passwordHash, language: input.language },
+    data: {
+      name: input.name,
+      email,
+      passwordHash,
+      language: input.language,
+      isPlatformAdmin: config.adminEmails.includes(email),
+    },
   });
 
   const verifyRaw = await createAuthToken(user.id, 'EMAIL_VERIFY', 24 * 60 * 60 * 1000);
