@@ -1,12 +1,18 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Barcode, Download, Plus, Search, Trash2 } from 'lucide-react';
-import { PAYMENT_METHODS } from '@benixms/shared';
+import { PAYMENT_METHODS, UNITS } from '@benixms/shared';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { apiErrorMessage, formatMoney } from '../lib/format';
 import { useI18n } from '../lib/i18n';
 import { Button, Card, EmptyState, ErrorText, Field, Input, Modal, PageHeader, Select, Spinner } from '../components/ui';
+
+interface CartUnit {
+  unit: string;
+  factor: number;
+  price: number;
+}
 
 interface CartLine {
   productId: string;
@@ -16,6 +22,9 @@ interface CartLine {
   quantity: number;
   discount: number;
   stock: number;
+  stockKnown: boolean;
+  costStatus: 'confirmed' | 'estimated' | 'unknown';
+  units: CartUnit[];
 }
 
 export function Pos() {
@@ -32,6 +41,17 @@ export function Pos() {
   const [discount, setDiscount] = useState('');
   const [error, setError] = useState('');
   const [receipt, setReceipt] = useState<any | null>(null);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickError, setQuickError] = useState('');
+  const [quickForm, setQuickForm] = useState({
+    name: '',
+    unit: 'pcs',
+    sellingPrice: '',
+    purchasePrice: '',
+    costStatus: 'unknown' as 'confirmed' | 'estimated' | 'unknown',
+    stockStatus: 'not_counted' as 'known' | 'not_counted' | 'out_of_stock',
+    quantityOnHand: '',
+  });
 
   const { data: products = [], isLoading } = useQuery({
     queryKey: ['products', businessId, search],
@@ -54,20 +74,68 @@ export function Pos() {
       if (existing) {
         return prev.map((l) => (l.productId === p.id ? { ...l, quantity: l.quantity + 1 } : l));
       }
+      const basePrice = Number(p.sellingPrice);
+      const unitMap = new Map<string, CartUnit>();
+      unitMap.set(p.unit ?? 'pcs', { unit: p.unit ?? 'pcs', factor: 1, price: basePrice });
+      for (const c of p.conversions ?? []) {
+        const factor = Number(c.factor);
+        if (c.fromUnit && factor > 0) {
+          unitMap.set(c.fromUnit, { unit: c.fromUnit, factor, price: basePrice * factor });
+        }
+      }
+      const stockKnown = p.stockStatus === 'known' || p.stockStatus === 'out_of_stock';
+      const costStatus: CartLine['costStatus'] =
+        p.costStatus === 'confirmed' || p.costStatus === 'estimated' ? p.costStatus : 'unknown';
       return [
         ...prev,
         {
           productId: p.id,
           name: p.name,
           unit: p.unit,
-          unitPrice: Number(p.sellingPrice),
+          unitPrice: basePrice,
           quantity: 1,
           discount: 0,
-          stock: Number(p.quantityOnHand),
+          stock: stockKnown ? Number(p.quantityOnHand) : 0,
+          stockKnown,
+          costStatus,
+          units: Array.from(unitMap.values()),
         },
       ];
     });
   }
+
+  const quickCreateMut = useMutation({
+    mutationFn: () => {
+      const hasCost = quickForm.costStatus !== 'unknown' && quickForm.purchasePrice !== '';
+      return api.createProduct(businessId!, {
+        name: quickForm.name.trim(),
+        unit: quickForm.unit,
+        sellingPrice: Number(quickForm.sellingPrice || 0),
+        ...(hasCost ? { purchasePrice: Number(quickForm.purchasePrice) } : {}),
+        costStatus: quickForm.costStatus,
+        stockStatus: quickForm.stockStatus,
+        ...(quickForm.stockStatus === 'known'
+          ? { quantityOnHand: Number(quickForm.quantityOnHand || 0) }
+          : {}),
+      });
+    },
+    onSuccess: (product: any) => {
+      setQuickOpen(false);
+      setQuickError('');
+      setQuickForm({
+        name: '',
+        unit: 'pcs',
+        sellingPrice: '',
+        purchasePrice: '',
+        costStatus: 'unknown',
+        stockStatus: 'not_counted',
+        quantityOnHand: '',
+      });
+      addProduct(product);
+      void queryClient.invalidateQueries({ queryKey: ['products'] });
+    },
+    onError: (err) => setQuickError(apiErrorMessage(err)),
+  });
 
   function updateLine(productId: string, patch: Partial<CartLine>) {
     setCart((prev) => prev.map((l) => (l.productId === productId ? { ...l, ...patch } : l)));
@@ -165,10 +233,30 @@ export function Pos() {
             {isLoading ? (
               <div className="flex justify-center py-8"><Spinner className="h-5 w-5" /></div>
             ) : products.length === 0 ? (
-              <EmptyState title={t('inventory.no_products')} />
+              <div className="py-4 text-center">
+                {search.trim().length > 1 ? (
+                  <>
+                    <p className="mb-2 text-sm text-slate-500">No product matches “{search.trim()}”.</p>
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        setQuickError('');
+                        setQuickForm((f) => ({ ...f, name: search.trim() }));
+                        setQuickOpen(true);
+                      }}
+                    >
+                      <Plus className="h-4 w-4" /> Register this product
+                    </Button>
+                  </>
+                ) : (
+                  <EmptyState title={t('inventory.no_products')} />
+                )}
+              </div>
             ) : (
               <div className="grid max-h-[60vh] gap-2 overflow-y-auto sm:grid-cols-2 xl:grid-cols-3">
-                {products.map((p: any) => (
+                {products.map((p: any) => {
+                  const stockKnown = p.stockStatus === 'known' || p.stockStatus === 'out_of_stock';
+                  return (
                   <button
                     key={p.id}
                     onClick={() => addProduct(p)}
@@ -176,13 +264,25 @@ export function Pos() {
                   >
                     <p className="truncate text-sm font-medium">{p.name}</p>
                     <p className="text-xs text-slate-400">
-                      {Number(p.quantityOnHand)} {p.unit} in stock
+                      {stockKnown ? `${Number(p.quantityOnHand)} ${p.unit} in stock` : 'stock unknown — not counted'}
                     </p>
                     <p className="mt-1 text-sm font-semibold text-brand-600 dark:text-brand-400">
-                      {formatMoney(Number(p.sellingPrice), currency)}
+                      {formatMoney(Number(p.sellingPrice), currency)} / {p.unit}
                     </p>
+                    {(p.conversions ?? []).map((c: any) => (
+                      <p key={c.id ?? c.fromUnit} className="text-[11px] text-slate-400">
+                        1 {c.fromUnit} = {Number(c.factor)} {p.unit} ·{' '}
+                        {formatMoney(Number(p.sellingPrice) * Number(c.factor), currency)}
+                      </p>
+                    ))}
+                    {p.costStatus !== 'confirmed' && (
+                      <p className="mt-1 text-[11px] text-amber-600">
+                        {p.costStatus === 'estimated' ? 'estimated cost' : 'cost unknown'}
+                      </p>
+                    )}
                   </button>
-                ))}
+                  );
+                })}
               </div>
             )}
           </Card>
@@ -200,7 +300,34 @@ export function Pos() {
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <p className="truncate text-sm font-medium">{l.name}</p>
-                        <p className="text-xs text-slate-400">stock: {l.stock} {l.unit}</p>
+                        <p className="text-xs text-slate-400">
+                          {l.stockKnown
+                            ? `stock: ${l.stock} ${l.units[0]?.unit ?? l.unit}`
+                            : 'stock: unknown (not counted)'}
+                        </p>
+                        {l.costStatus !== 'confirmed' && (
+                          <p className="text-[11px] text-amber-600">
+                            {l.costStatus === 'estimated' ? 'estimated cost — profit is not confirmed' : 'purchase cost unknown — profit not determined'}
+                          </p>
+                        )}
+                        {l.units.length > 1 && (
+                          <div className="mt-1 w-40 max-w-full">
+                            <Select
+                              value={l.unit}
+                              className="py-0.5 text-xs"
+                              onChange={(e) => {
+                                const selected = l.units.find((u) => u.unit === e.target.value);
+                                if (selected) updateLine(l.productId, { unit: selected.unit, unitPrice: selected.price });
+                              }}
+                            >
+                              {l.units.map((u) => (
+                                <option key={u.unit} value={u.unit}>
+                                  {u.unit} (1 = {u.factor} {l.units[0]?.unit})
+                                </option>
+                              ))}
+                            </Select>
+                          </div>
+                        )}
                       </div>
                       <button className="text-red-500" onClick={() => setCart((prev) => prev.filter((x) => x.productId !== l.productId))}>
                         <Trash2 className="h-4 w-4" />
@@ -285,27 +412,170 @@ export function Pos() {
         title={t('sales.sale_recorded')}
         footer={<Button onClick={() => setReceipt(null)}>{t('common.close')}</Button>}
       >
-        {receipt && (
-          <div className="space-y-2 text-sm">
-            <p><strong>Invoice:</strong> {receipt.number}</p>
-            <p><strong>{t('common.total')}:</strong> {formatMoney(Number(receipt.total), currency)}</p>
-            <p><strong>{t('reports.gross_profit')}:</strong> {formatMoney(Number(receipt.grossProfit), currency)}</p>
-            <p><strong>{t('sales.amount_paid')}:</strong> {formatMoney(Number(receipt.amountPaid), currency)}</p>
-            {Number(receipt.balanceDue) > 0 && (
-              <p className="text-amber-600"><strong>Balance due:</strong> {formatMoney(Number(receipt.balanceDue), currency)}</p>
-            )}
-            <div className="flex gap-2 pt-2">
-              <Button variant="secondary" onClick={() => void openInvoice(receipt.id)}>
-                <Download className="h-4 w-4" /> {t('sales.invoice')} PDF
-              </Button>
-              {receipt.customer?.email && (
-                <Button variant="secondary" onClick={() => void emailInvoice(receipt.id)}>
-                  {t('sales.email_invoice')}
-                </Button>
+        {receipt && (() => {
+          const confirmedRevenue = Number(receipt.confirmedRevenue ?? 0);
+          const estimatedRevenue = Number(receipt.estimatedRevenue ?? 0);
+          const unknownCostRevenue = Number(receipt.unknownCostRevenue ?? 0);
+          const hasUnknown = unknownCostRevenue > 0 || receipt.costStatus === 'unknown';
+          const isEstimated = receipt.costStatus === 'estimated' || estimatedRevenue > 0;
+          return (
+            <div className="space-y-2 text-sm">
+              <p><strong>Invoice:</strong> {receipt.number}</p>
+              <p><strong>{t('common.total')} (revenue):</strong> {formatMoney(Number(receipt.total), currency)}</p>
+              {confirmedRevenue > 0 && (
+                <>
+                  <p><strong>Cost of goods sold (confirmed):</strong> {formatMoney(Number(receipt.confirmedCogs ?? 0), currency)}</p>
+                  <p><strong>Confirmed gross profit:</strong> {formatMoney(Number(receipt.confirmedGrossProfit ?? 0), currency)}</p>
+                </>
               )}
+              {estimatedRevenue > 0 && (
+                <div className="rounded-lg bg-amber-50 px-3 py-2 text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+                  <p><strong>Estimated gross profit (not confirmed):</strong> {formatMoney(Number(receipt.estimatedGrossProfit ?? 0), currency)}</p>
+                  <p className="text-xs">Based on estimated purchase costs. Enter the real cost to confirm profit.</p>
+                </div>
+              )}
+              {hasUnknown && (
+                <div className="rounded-lg bg-amber-50 px-3 py-2 text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+                  <p><strong>Cost of goods sold:</strong> Unknown</p>
+                  <p><strong>Gross profit:</strong> Not yet determined</p>
+                  {unknownCostRevenue > 0 && (
+                    <p className="text-xs">Revenue recorded with unknown cost: {formatMoney(unknownCostRevenue, currency)}</p>
+                  )}
+                  <p className="text-xs">
+                    Your sale has been recorded, but the purchase cost is unknown. We cannot calculate your confirmed profit yet.
+                  </p>
+                </div>
+              )}
+              {!hasUnknown && confirmedRevenue === 0 && estimatedRevenue === 0 && (
+                <p><strong>{t('reports.gross_profit')}:</strong> {formatMoney(Number(receipt.grossProfit), currency)}</p>
+              )}
+              <p><strong>{t('sales.amount_paid')}:</strong> {formatMoney(Number(receipt.amountPaid), currency)}</p>
+              {Number(receipt.balanceDue) > 0 && (
+                <p className="text-amber-600"><strong>Balance due:</strong> {formatMoney(Number(receipt.balanceDue), currency)}</p>
+              )}
+              {(hasUnknown || isEstimated) && (
+                <p className="text-xs text-amber-600">Profit completeness: {hasUnknown ? 'Incomplete' : 'Estimated'}</p>
+              )}
+              <div className="flex gap-2 pt-2">
+                <Button variant="secondary" onClick={() => void openInvoice(receipt.id)}>
+                  <Download className="h-4 w-4" /> {t('sales.invoice')} PDF
+                </Button>
+                {receipt.customer?.email && (
+                  <Button variant="secondary" onClick={() => void emailInvoice(receipt.id)}>
+                    {t('sales.email_invoice')}
+                  </Button>
+                )}
+              </div>
             </div>
+          );
+        })()}
+      </Modal>
+
+      <Modal
+        open={quickOpen}
+        onClose={() => setQuickOpen(false)}
+        title="Quick register product"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setQuickOpen(false)}>{t('common.cancel')}</Button>
+            <Button
+              loading={quickCreateMut.isPending}
+              onClick={() => quickCreateMut.mutate()}
+              disabled={
+                !quickForm.name.trim() ||
+                (quickForm.stockStatus === 'known' && quickForm.quantityOnHand === '')
+              }
+            >
+              Save &amp; add to sale
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <ErrorText>{quickError}</ErrorText>
+          <p className="text-xs text-slate-500">
+            Register only what you know now. You can add the purchase cost or count stock later — unknown values are never treated as zero.
+          </p>
+          <Field label={t('inventory.product_name')}>
+            <Input
+              value={quickForm.name}
+              onChange={(e) => setQuickForm({ ...quickForm, name: e.target.value })}
+              placeholder="Product name"
+            />
+          </Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label={t('inventory.unit')}>
+              <Select value={quickForm.unit} onChange={(e) => setQuickForm({ ...quickForm, unit: e.target.value })}>
+                {UNITS.map((u) => (
+                  <option key={u.value} value={u.value}>{u.label}</option>
+                ))}
+              </Select>
+            </Field>
+            <Field label={`${t('inventory.selling_price')} (per ${quickForm.unit})`}>
+              <Input
+                type="number"
+                min="0"
+                step="any"
+                value={quickForm.sellingPrice}
+                onChange={(e) => setQuickForm({ ...quickForm, sellingPrice: e.target.value })}
+                placeholder="0"
+              />
+            </Field>
           </div>
-        )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Purchase cost status">
+              <Select
+                value={quickForm.costStatus}
+                onChange={(e) =>
+                  setQuickForm({
+                    ...quickForm,
+                    costStatus: e.target.value as any,
+                    purchasePrice: e.target.value === 'unknown' ? '' : quickForm.purchasePrice,
+                  })
+                }
+              >
+                <option value="unknown">Unknown — I don't know the cost yet</option>
+                <option value="confirmed">Confirmed — I know the actual cost</option>
+                <option value="estimated">Estimated — approximately what I paid</option>
+              </Select>
+            </Field>
+            <Field label={`Purchase cost (per ${quickForm.unit})`} hint={quickForm.costStatus === 'unknown' ? 'Unknown cost is never treated as zero.' : undefined}>
+              <Input
+                type="number"
+                min="0"
+                step="any"
+                disabled={quickForm.costStatus === 'unknown'}
+                value={quickForm.purchasePrice}
+                placeholder={quickForm.costStatus === 'unknown' ? 'Unknown' : '0'}
+                onChange={(e) => setQuickForm({ ...quickForm, purchasePrice: e.target.value })}
+              />
+            </Field>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Current stock status">
+              <Select
+                value={quickForm.stockStatus}
+                onChange={(e) => setQuickForm({ ...quickForm, stockStatus: e.target.value as any })}
+              >
+                <option value="not_counted">I don't know my remaining stock</option>
+                <option value="known">I know my current stock</option>
+                <option value="out_of_stock">The product is out of stock (confirmed 0)</option>
+              </Select>
+            </Field>
+            {quickForm.stockStatus === 'known' && (
+              <Field label={`Confirmed quantity (${quickForm.unit})`}>
+                <Input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={quickForm.quantityOnHand}
+                  onChange={(e) => setQuickForm({ ...quickForm, quantityOnHand: e.target.value })}
+                  placeholder="0"
+                />
+              </Field>
+            )}
+          </div>
+        </div>
       </Modal>
     </div>
   );

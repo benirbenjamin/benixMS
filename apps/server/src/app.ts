@@ -14,7 +14,9 @@ import { auditMutations } from './middleware/audit.js';
 import { requireAuth, requireBusiness } from './middleware/auth.js';
 import { createBusiness, listBusinesses } from './services/business.service.js';
 import { completeSubscriptionPayment, listPublicPlans } from './services/subscription.service.js';
+import { prisma } from './db.js';
 import { verifyWebhookSignature } from './services/benixpay.service.js';
+import { verifyWhatsAppSignature } from './services/whatsapp.service.js';
 import { processEmailQueue } from './email/service.js';
 import { runScheduledJobs } from './workers/jobs.js';
 import adminRouter from './routes/admin.routes.js';
@@ -38,6 +40,7 @@ export function createApp() {
           'http://localhost:8081',
           'http://tauri.localhost',
           'https://tauri.localhost',
+          'tauri://localhost',
         ];
         if (!config.isProd || allowed.includes(origin)) return callback(null, true);
         return callback(new ApiError(403, 'CORS_BLOCKED', `Origin not allowed: ${origin}`));
@@ -89,7 +92,7 @@ export function createApp() {
 
   app.use('/api/auth', authRouter);
 
-  // BenixPay webhook (signature verified when BENIXPAY_WEBHOOK_SECRET is set).
+  // BenixPay webhook (X-BenixPay-Signature: t=...,v1=... HMAC-SHA256 verified when BENIXPAY_WEBHOOK_SECRET is set).
   app.post(
     '/api/webhooks/benixpay',
     asyncHandler(async (req, res) => {
@@ -101,12 +104,63 @@ export function createApp() {
         throw new ApiError(401, 'INVALID_SIGNATURE', 'Invalid webhook signature');
       }
       const body = (req.body ?? {}) as Record<string, any>;
-      const reference = body.reference ?? body.payment_reference ?? body.data?.reference;
-      const status = String(body.status ?? body.data?.status ?? '').toUpperCase();
-      if (reference && ['PAID', 'SUCCESS', 'SUCCESSFUL', 'COMPLETED'].includes(status)) {
+      const eventName = String(body.event ?? '').toLowerCase();
+      const data = (body.data ?? body) as Record<string, any>;
+      const reference =
+        data.order_reference ?? data.reference ?? body.order_reference ?? body.reference ?? body.payment_reference;
+      const status = String(data.status ?? body.status ?? '').toUpperCase();
+      const paid =
+        eventName === 'payment.successful' || ['PAID', 'SUCCESS', 'SUCCESSFUL', 'COMPLETED'].includes(status);
+      if (reference && paid) {
         await completeSubscriptionPayment(String(reference), body);
       }
       return ok(res, { received: true });
+    }),
+  );
+
+  // WhatsApp Cloud API webhook: verification handshake + delivery status updates.
+  app.get('/api/webhooks/whatsapp', (req, res) => {
+    const mode = req.query['hub.mode'];
+    const token = req.query['hub.verify_token'];
+    const challenge = req.query['hub.challenge'];
+    if (
+      mode === 'subscribe' &&
+      config.whatsapp.verifyToken &&
+      token === config.whatsapp.verifyToken
+    ) {
+      res.status(200).send(String(challenge ?? ''));
+      return;
+    }
+    res.status(403).send('forbidden');
+  });
+
+  app.post(
+    '/api/webhooks/whatsapp',
+    asyncHandler(async (req, res) => {
+      const raw = (req as unknown as { rawBody?: string }).rawBody ?? JSON.stringify(req.body ?? {});
+      const signature = req.headers['x-hub-signature-256'] as string | undefined;
+      if (!verifyWhatsAppSignature(raw, signature)) {
+        throw new ApiError(401, 'INVALID_SIGNATURE', 'Invalid WhatsApp webhook signature');
+      }
+      const body = (req.body ?? {}) as Record<string, any>;
+      const entries = Array.isArray(body.entry) ? body.entry : [];
+      for (const entry of entries) {
+        for (const change of entry?.changes ?? []) {
+          const statuses = change?.value?.statuses;
+          if (!Array.isArray(statuses)) continue;
+          for (const st of statuses) {
+            if (!st?.id) continue;
+            const status = String(st.status ?? '').toUpperCase();
+            const mapped = status === 'FAILED' ? 'FAILED' : status === 'DELIVERED' ? 'DELIVERED' : status === 'READ' ? 'READ' : null;
+            if (!mapped) continue;
+            const error = st.errors?.[0]?.title ?? st.errors?.[0]?.message ?? null;
+            await prisma.whatsAppLog
+              .updateMany({ where: { providerId: String(st.id) }, data: { status: mapped, error: error ?? undefined } })
+              .catch(() => undefined);
+          }
+        }
+      }
+      return res.status(200).json({ received: true });
     }),
   );
 

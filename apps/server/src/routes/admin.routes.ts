@@ -6,6 +6,7 @@ import { asyncHandler, created, ok } from '../lib/http.js';
 import { toPlain } from '../lib/serialize.js';
 import { requireAuth, requirePlatformAdmin } from '../middleware/auth.js';
 import * as adminService from '../services/admin.service.js';
+import { sendWhatsAppMessage } from '../services/whatsapp.service.js';
 
 const router = Router();
 router.use(requireAuth, requirePlatformAdmin);
@@ -137,6 +138,122 @@ router.post(
       data: { status: 'PENDING', attempts: 0, lastError: null },
     });
     return ok(res, toPlain({ id: log.id, status: log.status }));
+  }),
+);
+
+// ── Plans ────────────────────────────────────────────────────────────────
+router.get(
+  '/plans',
+  asyncHandler(async (_req, res) => ok(res, await adminService.listAdminPlans())),
+);
+
+// ── Users ────────────────────────────────────────────────────────────────
+router.get(
+  '/users',
+  asyncHandler(async (req, res) => {
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+    return ok(res, await adminService.listAdminUsers({ search }));
+  }),
+);
+
+const adminUserSchema = z.object({
+  name: z.string().min(1).optional(),
+  email: z.string().email().optional(),
+  isPlatformAdmin: z.boolean().optional(),
+  suspended: z.boolean().optional(),
+  reason: z.string().optional(),
+  password: z.string().min(8).optional(),
+});
+
+router.patch(
+  '/users/:userId',
+  asyncHandler(async (req, res) => {
+    const input = adminUserSchema.parse(req.body);
+    const user = await adminService.updateAdminUser(req.params.userId, input, req.user!.id);
+    return ok(res, user);
+  }),
+);
+
+// ── Business subscription & negotiated pricing ───────────────────────────
+const subscriptionUpdateSchema = z.object({
+  planId: z.string().optional(),
+  months: z.number().int().min(1).max(120).optional(),
+  currentPeriodEnd: z.string().optional(),
+  status: z.string().optional(),
+  customMonthlyPrice: z.number().nonnegative().nullable().optional(),
+  customPriceNote: z.string().nullable().optional(),
+});
+
+router.patch(
+  '/businesses/:businessId/subscription',
+  asyncHandler(async (req, res) => {
+    const input = subscriptionUpdateSchema.parse(req.body);
+    const updated = await adminService.updateBusinessSubscription(req.params.businessId, input, req.user!.id);
+    return ok(res, updated);
+  }),
+);
+
+// ── Manual payments ──────────────────────────────────────────────────────
+const manualPaymentSchema = z.object({
+  planId: z.string().optional(),
+  months: z.number().int().min(1).max(36).optional(),
+  amount: z.number().nonnegative().optional(),
+  method: z.string().optional(),
+  reference: z.string().optional(),
+  note: z.string().optional(),
+  currency: z.string().optional(),
+});
+
+router.post(
+  '/businesses/:businessId/payments/manual',
+  asyncHandler(async (req, res) => {
+    const input = manualPaymentSchema.parse(req.body);
+    const payment = await adminService.createManualPayment(req.params.businessId, input, req.user!.id);
+    return created(res, payment);
+  }),
+);
+
+const confirmPaymentSchema = z.object({
+  message: z.string().optional(),
+  sendEmail: z.boolean().optional(),
+  sendWhatsApp: z.boolean().optional(),
+});
+
+router.post(
+  '/payments/:paymentId/confirm',
+  asyncHandler(async (req, res) => {
+    const input = confirmPaymentSchema.parse(req.body ?? {});
+    const result = await adminService.confirmManualPayment(req.params.paymentId, input, req.user!.id);
+    return ok(res, result);
+  }),
+);
+
+router.post(
+  '/payments/:paymentId/cancel',
+  asyncHandler(async (req, res) => {
+    return ok(res, await adminService.cancelManualPayment(req.params.paymentId, req.user!.id));
+  }),
+);
+
+router.post(
+  '/payments/:paymentId/message',
+  asyncHandler(async (req, res) => {
+    const input = confirmPaymentSchema.parse(req.body ?? {});
+    return ok(res, await adminService.sendPaymentMessage(req.params.paymentId, input));
+  }),
+);
+
+// ── WhatsApp logs & test ─────────────────────────────────────────────────
+router.get(
+  '/whatsapp/logs',
+  asyncHandler(async (_req, res) => ok(res, await adminService.listAdminWhatsAppLogs())),
+);
+
+router.post(
+  '/whatsapp/test',
+  asyncHandler(async (req, res) => {
+    const input = z.object({ phone: z.string().min(5), message: z.string().min(1) }).parse(req.body);
+    return ok(res, await sendWhatsAppMessage({ to: input.phone, message: input.message, useText: true }));
   }),
 );
 

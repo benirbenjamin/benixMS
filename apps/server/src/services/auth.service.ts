@@ -20,6 +20,7 @@ export function mapUser(user: {
   language: string;
   emailVerified: boolean;
   isPlatformAdmin: boolean;
+  suspended?: boolean;
 }) {
   return {
     id: user.id,
@@ -28,6 +29,7 @@ export function mapUser(user: {
     language: user.language,
     emailVerified: user.emailVerified,
     isPlatformAdmin: user.isPlatformAdmin,
+    suspended: Boolean(user.suspended),
   };
 }
 
@@ -85,6 +87,9 @@ export async function login(input: { email: string; password: string }, deviceId
   if (!user) throw new ApiError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
   const valid = await comparePassword(input.password, user.passwordHash);
   if (!valid) throw new ApiError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
+  if (user.suspended) {
+    throw new ApiError(403, 'ACCOUNT_SUSPENDED', user.suspendedReason || 'This account has been suspended. Contact support.');
+  }
   const tokens = await issueTokens(user, deviceId);
   return { user: mapUser(user), tokens };
 }
@@ -97,6 +102,9 @@ export async function refresh(refreshToken: string, deviceId?: string) {
   }
   const user = await prisma.user.findUnique({ where: { id: record.userId } });
   if (!user) throw new ApiError(401, 'INVALID_REFRESH_TOKEN', 'User not found');
+  if (user.suspended) {
+    throw new ApiError(403, 'ACCOUNT_SUSPENDED', user.suspendedReason || 'This account has been suspended. Contact support.');
+  }
   // Rotate: revoke the old refresh token and issue a new pair.
   await prisma.refreshToken.update({ where: { id: record.id }, data: { revokedAt: new Date() } });
   const tokens = await issueTokens(user, deviceId ?? record.deviceId ?? undefined);

@@ -1,5 +1,6 @@
 import {
   computeAccess,
+  roundMoney,
   signEntitlement,
   type AccessInfo,
   type PlanLimits,
@@ -8,6 +9,7 @@ import type { Subscription, SubscriptionPlan } from '@prisma/client';
 import { config } from '../config.js';
 import { prisma, type DbClient, type TxClient } from '../db.js';
 import { ApiError } from '../lib/errors.js';
+import { sendSubscriptionPaymentMessage } from './billing-message.service.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const TRIAL_DAYS = 14;
@@ -102,6 +104,22 @@ export function priceForMonths(plan: SubscriptionPlan, months: number): number {
 }
 
 /**
+ * Price for a business, honouring a negotiated per-month price set by an admin.
+ * When customMonthlyPrice is set it replaces the plan's list price for every
+ * duration (the negotiated monthly rate × months).
+ */
+export function effectivePriceForMonths(
+  plan: SubscriptionPlan,
+  months: number,
+  customMonthlyPrice?: number | null,
+): number {
+  if (customMonthlyPrice !== null && customMonthlyPrice !== undefined && Number.isFinite(Number(customMonthlyPrice))) {
+    return roundMoney(Number(customMonthlyPrice) * months);
+  }
+  return priceForMonths(plan, months);
+}
+
+/**
  * Activate or extend a subscription after a verified payment. Extends from the
  * later of `now` and the current period end so early renewals are not lost.
  */
@@ -157,7 +175,8 @@ export async function findSubscriptionPayment(businessId: string, reference: str
  * Idempotent: calling twice with the same reference does not double-extend.
  */
 export async function completeSubscriptionPayment(reference: string, raw?: unknown) {
-  return prisma.$transaction(async (tx) => {
+  let newlyPaidId: string | null = null;
+  const payment = await prisma.$transaction(async (tx) => {
     const payment = await tx.subscriptionPayment.findUnique({ where: { providerReference: reference } });
     if (!payment) return null;
     if (payment.status === 'PAID') return payment;
@@ -170,8 +189,14 @@ export async function completeSubscriptionPayment(reference: string, raw?: unkno
       planId: payment.planId,
       months: payment.months,
     });
+    newlyPaidId = payment.id;
     return tx.subscriptionPayment.findUnique({ where: { id: payment.id } });
   });
+  if (newlyPaidId) {
+    // Best effort: never fail payment settlement because a notification channel is down.
+    await sendSubscriptionPaymentMessage(newlyPaidId, { createNotification: true }).catch(() => undefined);
+  }
+  return payment;
 }
 
 export async function listPublicPlans(client: DbClient = prisma) {

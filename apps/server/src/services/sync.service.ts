@@ -9,6 +9,7 @@ import { config } from '../config.js';
 import { prisma, type TxClient } from '../db.js';
 import { ApiError } from '../lib/errors.js';
 import { toPlain } from '../lib/serialize.js';
+import { isKnownStockStatus, normalizeCostStatus, normalizeStockStatus } from './costing.js';
 import { getSubscriptionState } from './subscription.service.js';
 import {
   applyCustomerPayment,
@@ -78,6 +79,11 @@ function productUpdateData(p: Record<string, any>) {
     purchasePrice: p.purchasePrice,
     sellingPrice: p.sellingPrice,
     minStockLevel: p.minStockLevel,
+    quantityOnHand: p.quantityOnHand,
+    weightedAvgCost: p.weightedAvgCost,
+    stockStatus: p.stockStatus ? normalizeStockStatus(p.stockStatus) : undefined,
+    costStatus: p.costStatus ? normalizeCostStatus(p.costStatus) : undefined,
+    stockCountedAt: p.stockCountedAt ? new Date(p.stockCountedAt) : undefined,
     expiryDate: p.expiryDate ? new Date(p.expiryDate) : undefined,
     batchNumber: p.batchNumber,
     isActive: p.isActive,
@@ -107,6 +113,19 @@ async function applyOperation(
         const updated = await tx.product.update({ where: { id: existing.id }, data: productUpdateData(payload) });
         return toPlain(updated);
       }
+      const stockStatus = normalizeStockStatus(payload.stockStatus);
+      const purchasePrice = Number(payload.purchasePrice ?? 0);
+      const costStatus = payload.costStatus
+        ? normalizeCostStatus(payload.costStatus)
+        : purchasePrice > 0
+          ? 'confirmed'
+          : 'unknown';
+      const quantityOnHand =
+        !isKnownStockStatus(stockStatus) ? 0 : Number(payload.quantityOnHand ?? 0);
+      const weightedAvgCost =
+        costStatus === 'unknown'
+          ? 0
+          : Number(payload.weightedAvgCost ?? purchasePrice);
       const product = await tx.product.create({
         data: {
           id: op.entityId,
@@ -115,11 +134,19 @@ async function applyOperation(
           sku: payload.sku,
           barcode: payload.barcode,
           unit: payload.unit ?? 'pcs',
-          purchasePrice: payload.purchasePrice ?? 0,
+          purchasePrice,
           sellingPrice: payload.sellingPrice ?? 0,
           minStockLevel: payload.minStockLevel ?? 0,
-          quantityOnHand: payload.quantityOnHand ?? 0,
-          weightedAvgCost: payload.weightedAvgCost ?? payload.purchasePrice ?? 0,
+          quantityOnHand,
+          weightedAvgCost,
+          stockStatus,
+          costStatus,
+          stockCountedAt:
+            isKnownStockStatus(stockStatus) && payload.stockCountedAt
+              ? new Date(payload.stockCountedAt)
+              : isKnownStockStatus(stockStatus)
+                ? new Date()
+                : null,
           expiryDate: payload.expiryDate ? new Date(payload.expiryDate) : undefined,
           aliases: Array.isArray(payload.aliases) && payload.aliases.length
             ? { create: (payload.aliases as string[]).map((alias) => ({ alias })) }
@@ -127,7 +154,7 @@ async function applyOperation(
         },
         include: { aliases: true },
       });
-      if (Number(product.quantityOnHand) !== 0) {
+      if (isKnownStockStatus(stockStatus) && Number(product.quantityOnHand) !== 0) {
         await tx.stockMovement.create({
           data: {
             businessId,

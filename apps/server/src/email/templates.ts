@@ -134,8 +134,13 @@ export function renderTemplate(template: string, args: TemplateArgs): RenderedEm
     }
     case 'subscription': {
       const subject = String(v.subject ?? 'Subscription update');
-      const body = p(esc(String(v.message ?? '')));
-      return { subject, html: layout(business, subject, body), text: subject };
+      const messageHtml = esc(String(v.message ?? '')).replace(/\n/g, '<br>');
+      const body = p(messageHtml);
+      return {
+        subject,
+        html: layout(business, subject, body),
+        text: `${subject} — ${String(v.message ?? '')}`,
+      };
     }
     default: {
       const subject = String(v.subject ?? 'Notification');

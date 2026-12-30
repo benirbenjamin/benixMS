@@ -20,6 +20,9 @@ model User {
   language        String   @default("en")
   emailVerified   Boolean  @default(false)
   isPlatformAdmin Boolean  @default(false)
+  suspended       Boolean  @default(false)
+  suspendedAt     DateTime?
+  suspendedReason String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
@@ -194,6 +197,11 @@ model Product {
   minStockLevel   Decimal   @default(0) @db.Decimal(18, 4)
   quantityOnHand  Decimal   @default(0) @db.Decimal(18, 4)
   weightedAvgCost Decimal   @default(0) @db.Decimal(18, 4)
+  /// not_counted | partially_counted | known | out_of_stock
+  stockStatus     String    @default("known")
+  /// confirmed | estimated | unknown (reliability of weightedAvgCost)
+  costStatus      String    @default("unknown")
+  stockCountedAt  DateTime?
   expiryDate      DateTime?
   batchNumber     String?
   isActive        Boolean   @default(true)
@@ -298,6 +306,15 @@ model Sale {
   balanceDue     Decimal   @default(0) @db.Decimal(18, 4)
   cogs           Decimal   @default(0) @db.Decimal(18, 4)
   grossProfit    Decimal   @default(0) @db.Decimal(18, 4)
+  /// confirmed | estimated | unknown
+  costStatus     String    @default("confirmed")
+  confirmedRevenue        Decimal @default(0) @db.Decimal(18, 4)
+  estimatedRevenue        Decimal @default(0) @db.Decimal(18, 4)
+  unknownCostRevenue      Decimal @default(0) @db.Decimal(18, 4)
+  confirmedCogs           Decimal @default(0) @db.Decimal(18, 4)
+  estimatedCogs           Decimal @default(0) @db.Decimal(18, 4)
+  confirmedGrossProfit    Decimal @default(0) @db.Decimal(18, 4)
+  estimatedGrossProfit    Decimal @default(0) @db.Decimal(18, 4)
   note           String?
   dueDate        DateTime?
   clientId       String?   @unique
@@ -334,6 +351,8 @@ model SaleItem {
   lineTotal   Decimal @db.Decimal(18, 4)
   unitCost    Decimal @default(0) @db.Decimal(18, 4)
   cogs        Decimal @default(0) @db.Decimal(18, 4)
+  /// confirmed | estimated | unknown — preserved cost basis for this sale line
+  costStatus  String  @default("confirmed")
   batchNumber String?
 
   sale    Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
@@ -388,6 +407,10 @@ model PurchaseItem {
   landedUnitCost  Decimal @default(0) @db.Decimal(18, 4)
   discount        Decimal @default(0) @db.Decimal(18, 4)
   lineTotal       Decimal @db.Decimal(18, 4)
+  /// Remaining quantity in this purchase batch (null when integrity is unknown).
+  remainingQuantity Decimal? @db.Decimal(18, 4)
+  /// confirmed | estimated | unknown
+  costStatus      String  @default("confirmed")
   expiryDate      DateTime?
   batchNumber     String?
 
@@ -534,6 +557,7 @@ model SaleReturnItem {
   quantity    Decimal @db.Decimal(18, 4)
   unitRefund  Decimal @db.Decimal(18, 4)
   cogsReversed Decimal @default(0) @db.Decimal(18, 4)
+  costStatus  String  @default("confirmed")
 
   return SaleReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
 }
@@ -593,6 +617,9 @@ model Subscription {
   currentPeriodEnd   DateTime
   graceDays          Int      @default(14)
   autoRenew          Boolean  @default(false)
+  /// Negotiated per-month price for this business (null = use plan price).
+  customMonthlyPrice Decimal? @db.Decimal(18, 4)
+  customPriceNote    String?
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
@@ -641,6 +668,22 @@ model Notification {
 
   @@index([businessId, createdAt])
   @@index([businessId, userId, readAt])
+}
+
+model WhatsAppLog {
+  id           String    @id @default(uuid())
+  businessId   String?
+  toPhone      String
+  message      String
+  status       String    @default("PENDING") // SENT | FAILED | SKIPPED
+  providerId   String?
+  error        String?
+  relatedType  String?
+  relatedId    String?
+  createdAt    DateTime  @default(now())
+
+  @@index([businessId, createdAt])
+  @@index([status, createdAt])
 }
 
 model EmailLog {
@@ -800,6 +843,24 @@ model ReportSchedule {
   business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
 
   @@index([businessId])
+}
+
+model ProductCostHistory {
+  id                    String   @id @default(uuid())
+  businessId            String
+  productId             String
+  cost                  Decimal  @db.Decimal(18, 4)
+  sourcePurchaseId      String?
+  sourcePurchaseItemId  String?
+  /// confirmed | estimated | unknown
+  verificationStatus    String   @default("confirmed")
+  effectiveDate         DateTime @default(now())
+  note                  String?
+  createdByUserId       String?
+  createdAt             DateTime @default(now())
+
+  @@index([businessId, productId, effectiveDate])
+  @@index([sourcePurchaseItemId])
 }
 
 model Counter {

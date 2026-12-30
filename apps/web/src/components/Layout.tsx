@@ -28,6 +28,8 @@ import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n';
 import { AiAssistant } from './AiAssistant';
+import { Logo } from './Logo';
+import { Select } from './ui';
 
 const NAV = [
   { to: '/', labelKey: 'nav.dashboard', icon: LayoutDashboard, end: true },
@@ -75,6 +77,28 @@ export function Layout() {
     queryFn: () => api.getSubscription(businessId!),
     enabled: Boolean(businessId),
   });
+  const { data: notifications = [] } = useQuery({
+    queryKey: ['notifications', businessId],
+    queryFn: () => api.listNotifications(businessId!),
+    enabled: Boolean(businessId),
+    refetchInterval: 30000,
+  });
+  const { data: incomplete } = useQuery({
+    queryKey: ['incomplete-records', businessId],
+    queryFn: () => api.incompleteRecords(businessId!),
+    enabled: Boolean(businessId),
+    refetchInterval: 60000,
+  });
+  const unreadCount = (notifications as any[]).filter((n) => !n.readAt).length;
+  const reviewCount = ((incomplete?.products ?? []) as any[]).length;
+  const unknownSalesCount = ((incomplete?.unknownCostSales ?? []) as any[]).length;
+
+  function navBadge(to: string): number {
+    if (to === '/notifications') return unreadCount;
+    if (to === '/inventory') return reviewCount;
+    if (to === '/reports' || to === '/sales') return unknownSalesCount;
+    return 0;
+  }
 
   const access = sub?.access;
   const showSubBanner = access && access.state !== 'active';
@@ -97,14 +121,14 @@ export function Layout() {
       >
         <div className="flex h-16 items-center justify-between border-b border-slate-200 px-4 dark:border-slate-800">
           <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 font-bold text-white">B</div>
+            <Logo className="h-9 w-9" />
             <span className="text-lg font-bold">BenixMS</span>
           </div>
           <button className="lg:hidden" onClick={() => setSidebarOpen(false)}>
             <X className="h-5 w-5" />
           </button>
         </div>
-        <nav className="space-y-1 p-3">
+        <nav className="max-h-[calc(100vh-4rem)] space-y-1 overflow-y-auto p-3 pb-8">
           {navItems.map((item) => (
             <NavLink
               key={item.to}
@@ -120,7 +144,12 @@ export function Layout() {
               }
             >
               <item.icon className="h-4 w-4" />
-              {t(item.labelKey)}
+              <span className="flex-1">{t(item.labelKey)}</span>
+              {navBadge(item.to) > 0 && (
+                <span className="min-w-[20px] rounded-full bg-red-600 px-1.5 py-0.5 text-center text-[10px] font-bold text-white">
+                  {navBadge(item.to) > 99 ? '99+' : navBadge(item.to)}
+                </span>
+              )}
             </NavLink>
           ))}
         </nav>
@@ -139,17 +168,17 @@ export function Layout() {
 
           <div className="min-w-0 flex-1">
             {memberships.length > 1 ? (
-              <select
+              <Select
                 value={businessId ?? ''}
                 onChange={(e) => setBusiness(e.target.value)}
-                className="input max-w-[220px] py-1.5"
+                className="max-w-[220px] py-1.5"
               >
                 {memberships.map((m) => (
                   <option key={m.businessId} value={m.businessId}>
                     {m.businessName}
                   </option>
                 ))}
-              </select>
+              </Select>
             ) : (
               <div className="truncate">
                 <p className="truncate text-sm font-semibold">{business?.name ?? memberships[0]?.businessName}</p>
@@ -167,10 +196,10 @@ export function Layout() {
             {online ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
           </span>
 
-          <select
+          <Select
             value={lang}
             onChange={(e) => setLang(e.target.value as never)}
-            className="input w-auto py-1.5 text-xs"
+            className="w-auto py-1.5 text-xs"
             aria-label={t('common.language')}
           >
             {languages.map((l) => (
@@ -178,7 +207,20 @@ export function Layout() {
                 {l.nativeLabel}
               </option>
             ))}
-          </select>
+          </Select>
+
+          <NavLink
+            to="/notifications"
+            className="relative rounded-lg p-2 text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+            title={t('nav.notifications')}
+          >
+            <Bell className="h-4 w-4" />
+            {unreadCount > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-bold text-white">
+                {unreadCount > 99 ? '99+' : unreadCount}
+              </span>
+            )}
+          </NavLink>
 
           <button
             onClick={() => setDark((d) => !d)}
@@ -210,23 +252,65 @@ export function Layout() {
           </div>
         )}
 
-        <main className="flex-1 overflow-y-auto p-4 lg:p-6">
+        <main className="flex-1 overflow-y-auto p-4 pb-24 lg:p-6 lg:pb-6">
           <Outlet />
         </main>
       </div>
+
+      {/* Mobile bottom navigation (mirrors the Android app) */}
+      <nav className="fixed bottom-0 left-0 right-0 z-30 grid grid-cols-5 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 lg:hidden">
+        {[
+          { to: '/', labelKey: 'nav.dashboard', icon: LayoutDashboard, end: true },
+          { to: '/pos', labelKey: 'nav.pos', icon: ReceiptText, end: false },
+          { to: '/inventory', labelKey: 'nav.inventory', icon: Package, end: false },
+          { to: '/sales', labelKey: 'nav.sales', icon: ReceiptText, end: false },
+        ].map((item) => (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            end={item.end}
+            className={({ isActive }) =>
+              `relative flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium ${
+                isActive ? 'text-brand-600 dark:text-brand-300' : 'text-slate-500 dark:text-slate-400'
+              }`
+            }
+          >
+            <item.icon className="h-5 w-5" />
+            {t(item.labelKey)}
+            {navBadge(item.to) > 0 && (
+              <span className="absolute right-1/4 top-1 min-w-[16px] rounded-full bg-red-600 px-1 text-center text-[9px] font-bold text-white">
+                {navBadge(item.to) > 99 ? '99+' : navBadge(item.to)}
+              </span>
+            )}
+          </NavLink>
+        ))}
+        <button
+          type="button"
+          onClick={() => setSidebarOpen(true)}
+          className="relative flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium text-slate-500 dark:text-slate-400"
+        >
+          <Menu className="h-5 w-5" />
+          More
+          {unreadCount > 0 && (
+            <span className="absolute right-1/4 top-1 min-w-[16px] rounded-full bg-red-600 px-1 text-center text-[9px] font-bold text-white">
+              {unreadCount > 99 ? '99+' : unreadCount}
+            </span>
+          )}
+        </button>
+      </nav>
 
       {/* Floating AI assistant */}
       {!aiOpen && (
         <button
           onClick={() => setAiOpen(true)}
-          className="fixed bottom-5 right-5 z-30 flex h-12 w-12 items-center justify-center rounded-full bg-brand-600 text-white shadow-lg transition hover:bg-brand-700"
+          className="fixed bottom-20 right-4 z-30 flex h-12 w-12 items-center justify-center rounded-full bg-brand-600 text-white shadow-lg transition hover:bg-brand-700 lg:bottom-5 lg:right-5"
           title={t('nav.ai_assistant')}
         >
           <Bot className="h-5 w-5" />
         </button>
       )}
       {aiOpen && (
-        <div className="fixed bottom-5 right-5 z-40 flex h-[70vh] w-[min(420px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+        <div className="fixed bottom-20 right-4 z-40 flex h-[70vh] w-[min(420px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900 lg:bottom-5 lg:right-5">
           <AiAssistant onClose={() => setAiOpen(false)} />
         </div>
       )}

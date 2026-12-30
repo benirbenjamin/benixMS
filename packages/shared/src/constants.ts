@@ -44,6 +44,12 @@ export const UNITS: { value: string; category: 'count' | 'weight' | 'volume'; la
   { value: 'mL', category: 'volume', label: 'Millilitres' },
 ];
 
+export const STOCK_STATUSES = ['not_counted', 'partially_counted', 'known', 'out_of_stock'] as const;
+export type StockStatus = (typeof STOCK_STATUSES)[number];
+
+export const COST_STATUSES = ['confirmed', 'estimated', 'unknown'] as const;
+export type CostStatus = (typeof COST_STATUSES)[number];
+
 export const COSTING_METHODS = ['WEIGHTED_AVERAGE', 'FIFO'] as const;
 export type CostingMethod = (typeof COSTING_METHODS)[number];
 

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { LANGUAGES, PAYMENT_METHODS, EXPENSE_CATEGORIES, BUSINESS_TYPES } from './constants.js';
+import { LANGUAGES, PAYMENT_METHODS, EXPENSE_CATEGORIES, BUSINESS_TYPES, STOCK_STATUSES, COST_STATUSES } from './constants.js';
 
 const email = z.string().email();
 const password = z.string().min(8, 'Password must be at least 8 characters');
@@ -89,12 +89,17 @@ export const createProductSchema = z.object({
   description: z.string().optional(),
   imageUrl: z.string().optional(),
   categoryId: z.string().optional(),
+  categoryName: z.string().optional(),
   brandId: z.string().optional(),
+  brandName: z.string().optional(),
   supplierId: z.string().optional(),
   unit: z.string().default('pcs'),
-  purchasePrice: nonNeg.default(0),
+  purchasePrice: nonNeg.optional(),
   sellingPrice: nonNeg.default(0),
   minStockLevel: nonNeg.default(0),
+  quantityOnHand: nonNeg.optional(),
+  stockStatus: z.enum(STOCK_STATUSES).optional(),
+  costStatus: z.enum(COST_STATUSES).optional(),
   expiryDate: z.string().optional(),
   batchNumber: z.string().optional(),
   aliases: z.array(z.string()).optional(),
@@ -148,11 +153,16 @@ export const createSaleSchema = z.object({
   dueDate: z.string().optional(),
 });
 
+export const updateSaleSchema = createSaleSchema.partial().extend({
+  items: z.array(saleItemSchema).min(1),
+});
+
 export const purchaseItemSchema = z.object({
   productId: z.string().min(1),
   quantity: pos,
   unit: z.string().optional(),
   unitCost: nonNeg,
+  costStatus: z.enum(COST_STATUSES).optional(),
   discount: nonNeg.optional(),
   expiryDate: z.string().optional(),
   batchNumber: z.string().optional(),
@@ -217,6 +227,22 @@ export const saleReturnSchema = z.object({
   refundMethod: z.enum(PAYMENT_METHODS).optional(),
 });
 
+export const stockStatusSchema = z.object({
+  stockStatus: z.enum(STOCK_STATUSES),
+  quantity: nonNeg.optional(),
+  reason: z.string().optional(),
+  note: z.string().optional(),
+});
+
+export const costCorrectionSchema = z.object({
+  unitCost: nonNeg,
+  costStatus: z.enum(COST_STATUSES).default('confirmed'),
+  purchaseItemId: z.string().optional(),
+  effectiveDate: z.string().optional(),
+  note: z.string().optional(),
+  recalculateSales: z.boolean().optional().default(false),
+});
+
 export const debtReminderSchema = z.object({
   customerId: z.string().min(1),
   message: z.string().optional(),
@@ -251,6 +277,7 @@ export type LoginInput = z.infer<typeof loginSchema>;
 export type CreateBusinessInput = z.infer<typeof createBusinessSchema>;
 export type CreateProductInput = z.infer<typeof createProductSchema>;
 export type CreateSaleInput = z.infer<typeof createSaleSchema>;
+export type UpdateSaleInput = z.infer<typeof updateSaleSchema>;
 export type CreatePurchaseInput = z.infer<typeof createPurchaseSchema>;
 export type ExpenseInput = z.infer<typeof expenseSchema>;
 export type CustomerInput = z.infer<typeof customerSchema>;

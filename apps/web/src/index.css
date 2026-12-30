@@ -54,3 +54,19 @@ body {
     @apply border-b border-slate-100 px-3 py-2 dark:border-slate-800/70;
   }
 }
+
+@media (max-width: 640px) {
+  .card {
+    @apply p-3;
+  }
+  .table th,
+  .table td {
+    @apply px-2 py-1.5 text-xs;
+  }
+  .btn {
+    @apply px-2.5 py-1.5 text-xs;
+  }
+  .label {
+    @apply text-[11px];
+  }
+}

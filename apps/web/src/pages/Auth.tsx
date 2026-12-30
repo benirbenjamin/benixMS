@@ -5,6 +5,7 @@ import { useAuth } from '../lib/auth';
 import { apiErrorMessage } from '../lib/format';
 import { useI18n } from '../lib/i18n';
 import { Button, ErrorText, Field, Input, Select } from '../components/ui';
+import { Logo } from '../components/Logo';
 
 function AuthShell({ title, children }: { title: string; children: ReactNode }) {
   const { t, lang, setLang, languages } = useI18n();
@@ -12,16 +13,16 @@ function AuthShell({ title, children }: { title: string; children: ReactNode }) 
     <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4 dark:bg-slate-950">
       <div className="w-full max-w-md">
         <div className="mb-6 flex items-center justify-center gap-2">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-600 text-lg font-bold text-white">B</div>
+          <Logo className="h-11 w-11" />
           <span className="text-2xl font-bold">BenixMS</span>
         </div>
         <div className="card p-6">
           <div className="mb-4 flex items-center justify-between">
             <h1 className="text-lg font-bold">{title}</h1>
-            <select
+            <Select
               value={lang}
               onChange={(e) => setLang(e.target.value as never)}
-              className="input w-auto py-1 text-xs"
+              className="w-auto py-1 text-xs"
               aria-label={t('common.language')}
             >
               {languages.map((l) => (
@@ -29,7 +30,7 @@ function AuthShell({ title, children }: { title: string; children: ReactNode }) 
                   {l.nativeLabel}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
           {children}
         </div>

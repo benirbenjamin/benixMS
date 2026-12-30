@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2 } from 'lucide-react';
 import { PAYMENT_METHODS } from '@benixms/shared';
@@ -8,7 +8,13 @@ import { apiErrorMessage, formatDate, formatMoney } from '../lib/format';
 import { useI18n } from '../lib/i18n';
 import { Badge, Button, Card, EmptyState, ErrorText, Field, Input, Modal, PageHeader, Select, Spinner } from '../components/ui';
 
-interface Line { productId: string; quantity: string; unitCost: string }
+interface Line {
+  productId: string;
+  quantity: string;
+  unitCost: string;
+  costStatus: 'confirmed' | 'estimated' | 'unknown';
+  unit: string;
+}
 
 export function Purchases() {
   const { businessId, business } = useAuth();
@@ -18,12 +24,15 @@ export function Purchases() {
   const [open, setOpen] = useState(false);
   const [supplierId, setSupplierId] = useState('');
   const [reference, setReference] = useState('');
+  const [purchaseDate, setPurchaseDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [paymentMethod, setPaymentMethod] = useState('CASH');
   const [amountPaid, setAmountPaid] = useState('');
   const [extraCosts, setExtraCosts] = useState('0');
   const [transportCost, setTransportCost] = useState('0');
   const [lines, setLines] = useState<Line[]>([]);
   const [pick, setPick] = useState('');
+  const [productSearch, setProductSearch] = useState('');
+  const [note, setNote] = useState('');
   const [error, setError] = useState('');
 
   const { data: purchases = [], isLoading } = useQuery({
@@ -42,14 +51,39 @@ export function Purchases() {
     enabled: Boolean(businessId),
   });
 
+  const filteredProducts = useMemo(() => {
+    const q = productSearch.trim().toLowerCase();
+    if (!q) return products;
+    return products.filter((p: any) =>
+      [p.name, p.sku, p.barcode, ...(p.aliases ?? []).map((a: any) => a.alias ?? a)]
+        .filter(Boolean)
+        .some((value: string) => String(value).toLowerCase().includes(q)),
+    );
+  }, [products, productSearch]);
+
   function addLine() {
     const product = products.find((p: any) => p.id === pick);
     if (!product) return;
+    const costKnown = product.costStatus === 'confirmed' || product.costStatus === 'estimated';
+    const costStatus: Line['costStatus'] = costKnown
+      ? product.costStatus
+      : 'unknown';
     setLines((prev) => [
       ...prev,
-      { productId: product.id, quantity: '1', unitCost: String(product.purchasePrice ?? 0) },
+      {
+        productId: product.id,
+        quantity: '1',
+        unitCost: costKnown ? String(Number(product.purchasePrice ?? 0)) : '',
+        costStatus,
+        unit: product.unit ?? 'pcs',
+      },
     ]);
     setPick('');
+    setProductSearch('');
+  }
+
+  function updateLine(index: number, patch: Partial<Line>) {
+    setLines((prev) => prev.map((line, i) => (i === index ? { ...line, ...patch } : line)));
   }
 
   const saveMut = useMutation({
@@ -57,14 +91,17 @@ export function Purchases() {
       api.createPurchase(businessId!, {
         supplierId: supplierId || null,
         reference: reference || undefined,
+        purchaseDate: purchaseDate || undefined,
         paymentMethod,
         amountPaid: amountPaid !== '' ? Number(amountPaid) : undefined,
         extraCosts: Number(extraCosts || 0),
         transportCost: Number(transportCost || 0),
+        note: note || undefined,
         items: lines.map((l) => ({
           productId: l.productId,
           quantity: Number(l.quantity),
-          unitCost: Number(l.unitCost),
+          unitCost: l.costStatus === 'unknown' ? 0 : Number(l.unitCost || 0),
+          costStatus: l.costStatus,
         })),
       }),
     onSuccess: () => {
@@ -75,12 +112,19 @@ export function Purchases() {
       setExtraCosts('0');
       setTransportCost('0');
       setSupplierId('');
+      setNote('');
+      setPurchaseDate(new Date().toISOString().slice(0, 10));
       void qc.invalidateQueries();
     },
     onError: (err) => setError(apiErrorMessage(err)),
   });
 
-  const total = lines.reduce((a, l) => a + Number(l.quantity || 0) * Number(l.unitCost || 0), 0) + Number(extraCosts || 0) + Number(transportCost || 0);
+  const total = lines.reduce((a, l) => a + Number(l.quantity || 0) * (l.costStatus === 'unknown' ? 0 : Number(l.unitCost || 0)), 0) + Number(extraCosts || 0) + Number(transportCost || 0);
+  const selectedProduct = products.find((p: any) => p.id === pick);
+  const hasUnknownStockLine = lines.some((l) => {
+    const product = products.find((p: any) => p.id === l.productId);
+    return product && product.stockStatus !== 'known' && product.stockStatus !== 'out_of_stock';
+  });
 
   return (
     <div>
@@ -88,7 +132,7 @@ export function Purchases() {
         title={t('purchases.history')}
         actions={
           <Button onClick={() => { setError(''); setOpen(true); }}>
-            <Plus className="h-4 w-4" /> {t('purchases.new_purchase')}
+            <Plus className="h-4 w-4" /> Receive stock / {t('purchases.new_purchase')}
           </Button>
         }
       />
@@ -133,7 +177,7 @@ export function Purchases() {
       <Modal
         open={open}
         onClose={() => setOpen(false)}
-        title={t('purchases.new_purchase')}
+        title="Receive stock"
         wide
         footer={
           <>
@@ -146,6 +190,9 @@ export function Purchases() {
       >
         <div className="space-y-3">
           <ErrorText>{error}</ErrorText>
+          <p className="text-xs text-slate-500">
+            Receiving stock creates a new purchase batch with its own cost. Existing purchase batches and costs are preserved.
+          </p>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label={t('purchases.supplier')}>
               <Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
@@ -155,53 +202,123 @@ export function Purchases() {
                 ))}
               </Select>
             </Field>
+            <Field label="Purchase date">
+              <Input type="date" value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} />
+            </Field>
             <Field label={t('purchases.reference')}>
               <Input value={reference} onChange={(e) => setReference(e.target.value)} />
             </Field>
+            <Field label="Note">
+              <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional note" />
+            </Field>
           </div>
 
-          <div className="flex gap-2">
-            <Select value={pick} onChange={(e) => setPick(e.target.value)}>
-              <option value="">Select product</option>
-              {products.map((p: any) => (
-                <option key={p.id} value={p.id}>{p.name} ({p.unit})</option>
-              ))}
-            </Select>
-            <Button variant="secondary" onClick={addLine} disabled={!pick}>
-              <Plus className="h-4 w-4" />
-            </Button>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Input
+              value={productSearch}
+              onChange={(e) => setProductSearch(e.target.value)}
+              placeholder="Search products by name, barcode or alias…"
+            />
+            <div className="flex gap-2">
+              <Select value={pick} onChange={(e) => setPick(e.target.value)}>
+                <option value="">Select product</option>
+                {filteredProducts.map((p: any) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.unit}) — {p.stockStatus === 'known' || p.stockStatus === 'out_of_stock'
+                      ? `stock ${Number(p.quantityOnHand)}`
+                      : 'stock unknown'}
+                  </option>
+                ))}
+              </Select>
+              <Button variant="secondary" onClick={addLine} disabled={!pick}>
+                <Plus className="h-4 w-4" />
+              </Button>
+            </div>
           </div>
+          {selectedProduct && selectedProduct.stockStatus !== 'known' && selectedProduct.stockStatus !== 'out_of_stock' && (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
+              Previous stock for {selectedProduct.name} is unknown. The quantity you receive will be recorded, but total available stock will remain unknown until you count it.
+            </p>
+          )}
+          {selectedProduct && selectedProduct.stockStatus === 'out_of_stock' && (
+            <p className="rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              {selectedProduct.name} is confirmed out of stock (previous quantity 0). The new quantity will become the confirmed stock.
+            </p>
+          )}
 
           {lines.length > 0 && (
             <div className="space-y-2">
               {lines.map((l, idx) => {
                 const product = products.find((p: any) => p.id === l.productId);
+                const unknownCost = l.costStatus === 'unknown';
                 return (
-                  <div key={idx} className="flex items-center gap-2">
-                    <span className="min-w-0 flex-1 truncate text-sm">{product?.name}</span>
-                    <Input
-                      type="number"
-                      min="0.001"
-                      step="any"
-                      value={l.quantity}
-                      onChange={(e) => setLines((prev) => prev.map((x, i) => (i === idx ? { ...x, quantity: e.target.value } : x)))}
-                      className="w-24 py-1"
-                    />
-                    <Input
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={l.unitCost}
-                      onChange={(e) => setLines((prev) => prev.map((x, i) => (i === idx ? { ...x, unitCost: e.target.value } : x)))}
-                      className="w-28 py-1"
-                    />
-                    <button className="text-red-500" onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}>
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                  <div key={idx} className="rounded-lg border border-slate-200 p-2 dark:border-slate-800">
+                    <div className="flex items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium">{product?.name}</span>
+                      <span className="text-xs text-slate-400">{l.unit}</span>
+                      <button className="text-red-500" onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}>
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      <Field label="Quantity received">
+                        <Input
+                          type="number"
+                          min="0.001"
+                          step="any"
+                          value={l.quantity}
+                          onChange={(e) => updateLine(idx, { quantity: e.target.value })}
+                          className="py-1"
+                        />
+                      </Field>
+                      <Field label={`Unit cost (${currency} per ${l.unit})`}>
+                        <Input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={unknownCost ? '' : l.unitCost}
+                          disabled={unknownCost}
+                          placeholder={unknownCost ? 'Unknown' : '0'}
+                          onChange={(e) => updateLine(idx, { unitCost: e.target.value })}
+                          className="py-1"
+                        />
+                      </Field>
+                      <Field label="Cost status">
+                        <Select
+                          value={l.costStatus}
+                          onChange={(e) =>
+                            updateLine(idx, {
+                              costStatus: e.target.value as Line['costStatus'],
+                              unitCost: e.target.value === 'unknown' ? '' : l.unitCost,
+                            })
+                          }
+                          className="py-1"
+                        >
+                          <option value="confirmed">Confirmed cost</option>
+                          <option value="estimated">Estimated cost</option>
+                          <option value="unknown">Unknown cost</option>
+                        </Select>
+                      </Field>
+                    </div>
+                    {product && product.stockStatus !== 'known' && product.stockStatus !== 'out_of_stock' && (
+                      <p className="mt-1 text-[11px] text-amber-600">
+                        Previous stock unknown — receiving {l.quantity || 0} {l.unit} does not confirm total available stock.
+                      </p>
+                    )}
+                    {unknownCost && (
+                      <p className="mt-1 text-[11px] text-amber-600">
+                        The batch will be recorded without a confirmed cost; profit on future sales stays undetermined until you enter the cost.
+                      </p>
+                    )}
                   </div>
                 );
               })}
             </div>
+          )}
+          {hasUnknownStockLine && (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
+              Some products have unknown stock. The quantity received will be tracked, but total available stock will stay unknown until a physical count is recorded.
+            </p>
           )}
 
           <div className="grid gap-3 sm:grid-cols-3">

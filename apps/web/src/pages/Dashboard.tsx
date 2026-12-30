@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { Bot, Package, ReceiptText, TrendingUp } from 'lucide-react';
+import { AlertTriangle, Bot, Package, ReceiptText, TrendingUp } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { formatMoney } from '../lib/format';
@@ -34,6 +34,19 @@ export function Dashboard() {
     return Math.round(((cur - before) / before) * 100);
   };
   const revDiff = diff(data.month.revenue, prev.revenue);
+  const incomplete = data.inventoryIncomplete ?? {
+    unknownStockCount: 0,
+    unknownCostCount: 0,
+    estimatedCostCount: 0,
+  };
+  const todayIncomplete = data.today.profitCompleteness !== 'complete';
+  const monthIncomplete = data.month.profitCompleteness !== 'complete';
+  const hasIncompleteRecords =
+    todayIncomplete ||
+    monthIncomplete ||
+    incomplete.unknownStockCount > 0 ||
+    incomplete.unknownCostCount > 0 ||
+    incomplete.estimatedCostCount > 0;
 
   return (
     <div>
@@ -52,13 +65,90 @@ export function Dashboard() {
         }
       />
 
-      <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        <StatCard label={t('dashboard.today_sales')} value={money(data.today.sales)} hint={`${data.today.salesCount} sale(s)`} tone="blue" />
-        <StatCard label={t('dashboard.today_gross_profit')} value={money(data.today.grossProfit)} tone="green" />
-        <StatCard label={t('dashboard.today_net_profit')} value={money(data.today.netProfit)} hint={`${t('dashboard.today_expenses')}: ${money(data.today.expenses)}`} tone={data.today.netProfit >= 0 ? 'green' : 'red'} />
-        <StatCard label={t('dashboard.money_received')} value={money(data.today.moneyReceived)} tone="blue" />
-        <StatCard label={t('dashboard.today_purchases')} value={money(data.today.purchases)} tone="slate" />
-        <StatCard label={t('dashboard.outstanding_credit')} value={money(data.debts.customerDebts)} hint={`${t('reports.supplier_debts')}: ${money(data.debts.supplierDebts)}`} tone="amber" />
+      {hasIncompleteRecords && (
+        <div className="mb-4 flex flex-wrap items-start gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold">Some records are incomplete</p>
+            <p className="text-xs">
+              {monthIncomplete
+                ? `Profit is incomplete: ${data.month.unknownCostSalesCount} sale(s) this month have unknown purchase costs. Confirmed profit only includes sales with confirmed costs.`
+                : 'Some revenue is recorded without a confirmed purchase cost, so profit is not complete yet.'}
+              {incomplete.unknownStockCount > 0 && ` ${incomplete.unknownStockCount} product(s) have an unknown stock quantity.`}
+              {incomplete.unknownCostCount > 0 && ` ${incomplete.unknownCostCount} product(s) have an unknown purchase cost.`}
+              {incomplete.estimatedCostCount > 0 && ` ${incomplete.estimatedCostCount} product(s) only have an estimated cost.`}
+            </p>
+          </div>
+          <Link to="/inventory" className="text-xs font-semibold underline">
+            Review &amp; fix
+          </Link>
+        </div>
+      )}
+
+      <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label={`${t('dashboard.today_sales')} (recorded)`}
+          value={money(data.today.sales)}
+          hint={`${data.today.salesCount} sale(s)`}
+          tone="blue"
+          to="/sales"
+        />
+        <StatCard
+          label="Confirmed gross profit"
+          value={money(data.today.confirmedGrossProfit)}
+          hint={
+            todayIncomplete
+              ? 'Incomplete — excludes sales with unknown cost'
+              : `COGS ${money(data.today.confirmedCogs)}`
+          }
+          tone={todayIncomplete ? 'amber' : 'green'}
+          to="/reports"
+        />
+        {(data.today.estimatedGrossProfit !== 0 || data.today.profitCompleteness === 'estimated') && (
+          <StatCard
+            label="Estimated gross profit"
+            value={money(data.today.estimatedGrossProfit)}
+            hint="Not confirmed — based on estimated costs"
+            tone="amber"
+            to="/reports"
+          />
+        )}
+        {(data.today.unknownCostRevenue > 0 || data.today.unknownCostSalesCount > 0) && (
+          <StatCard
+            label="Unknown-cost revenue"
+            value={money(data.today.unknownCostRevenue)}
+            hint={`${data.today.unknownCostSalesCount} sale(s) — cost unknown, profit not determined`}
+            tone="amber"
+            to="/reports"
+          />
+        )}
+        <StatCard
+          label="Confirmed net profit"
+          value={money(data.today.confirmedNetProfit)}
+          hint={`${t('dashboard.today_expenses')}: ${money(data.today.expenses)}${todayIncomplete ? ' · incomplete' : ''}`}
+          tone={data.today.confirmedNetProfit >= 0 ? (todayIncomplete ? 'amber' : 'green') : 'red'}
+          to="/reports"
+        />
+        <StatCard label={t('dashboard.money_received')} value={money(data.today.moneyReceived)} tone="blue" to="/sales" />
+        <StatCard label={t('dashboard.today_purchases')} value={money(data.today.purchases)} tone="slate" to="/purchases" />
+        <StatCard
+          label={t('dashboard.outstanding_credit')}
+          value={money(data.debts.customerDebts)}
+          hint={`${t('reports.supplier_debts')}: ${money(data.debts.supplierDebts)}`}
+          tone="amber"
+          to="/debts"
+        />
+        <StatCard
+          label="Inventory value (reliable)"
+          value={money(data.inventoryValue ?? 0)}
+          hint={
+            incomplete.unknownStockCount + incomplete.unknownCostCount > 0
+              ? `${incomplete.unknownStockCount} unknown stock · ${incomplete.unknownCostCount} unknown cost`
+              : 'All counted products have known cost'
+          }
+          tone={incomplete.unknownStockCount + incomplete.unknownCostCount > 0 ? 'amber' : 'slate'}
+          to="/inventory"
+        />
       </div>
 
       <div className="mb-6 grid gap-4 lg:grid-cols-3">
@@ -70,9 +160,9 @@ export function Dashboard() {
             </div>
             <TrendingUp className="h-4 w-4 text-brand-600" />
           </div>
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div>
-              <p className="text-xs text-slate-500">{t('reports.revenue')}</p>
+              <p className="text-xs text-slate-500">Revenue (recorded)</p>
               <p className="text-lg font-bold">{money(data.month.revenue)}</p>
               {revDiff !== null && (
                 <p className={`text-xs ${revDiff >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
@@ -82,17 +172,56 @@ export function Dashboard() {
               )}
             </div>
             <div>
-              <p className="text-xs text-slate-500">{t('dashboard.monthly_gross_profit')}</p>
-              <p className="text-lg font-bold">{money(data.month.grossProfit)}</p>
+              <p className="text-xs text-slate-500">Revenue with confirmed costs</p>
+              <p className="text-lg font-bold">{money(data.month.confirmedRevenue)}</p>
             </div>
             <div>
-              <p className="text-xs text-slate-500">{t('dashboard.monthly_net_profit')}</p>
-              <p className="text-lg font-bold">{money(data.month.netProfit)}</p>
+              <p className="text-xs text-slate-500">Revenue with unknown costs</p>
+              <p className={`text-lg font-bold ${data.month.unknownCostRevenue > 0 ? 'text-amber-600' : ''}`}>
+                {money(data.month.unknownCostRevenue)}
+              </p>
+              {data.month.estimatedRevenue > 0 && (
+                <p className="text-xs text-amber-600">Estimated-cost revenue: {money(data.month.estimatedRevenue)}</p>
+              )}
+            </div>
+            <div>
+              <p className="text-xs text-slate-500">Confirmed COGS</p>
+              <p className="text-lg font-bold">{money(data.month.confirmedCogs)}</p>
+              {data.month.estimatedCogs > 0 && (
+                <p className="text-xs text-amber-600">Estimated COGS: {money(data.month.estimatedCogs)}</p>
+              )}
+            </div>
+            <div>
+              <p className="text-xs text-slate-500">Confirmed gross profit</p>
+              <p className="text-lg font-bold">{money(data.month.confirmedGrossProfit)}</p>
+            </div>
+            <div>
+              <p className="text-xs text-slate-500">Estimated gross profit</p>
+              <p className="text-lg font-bold text-amber-600">{money(data.month.estimatedGrossProfit)}</p>
+              <p className="text-xs text-slate-400">Not confirmed</p>
+            </div>
+            <div>
+              <p className="text-xs text-slate-500">Confirmed net profit</p>
+              <p className="text-lg font-bold">{money(data.month.confirmedNetProfit)}</p>
               <p className="text-xs text-slate-400">{t('dashboard.monthly_expenses')}: {money(data.month.expenses)}</p>
+            </div>
+            <div>
+              <p className="text-xs text-slate-500">Profit completeness</p>
+              <p className={`text-sm font-semibold ${monthIncomplete ? 'text-amber-600' : 'text-emerald-600'}`}>
+                {data.month.profitCompleteness === 'complete'
+                  ? 'Complete'
+                  : data.month.profitCompleteness === 'estimated'
+                    ? 'Estimated only'
+                    : 'Incomplete'}
+              </p>
+              {data.month.unknownCostSalesCount > 0 && (
+                <p className="text-xs text-amber-600">{data.month.unknownCostSalesCount} sale(s) with unknown cost</p>
+              )}
             </div>
           </div>
           <div className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-400 dark:border-slate-800">
-            {t('dashboard.prev_month')}: {money(prev.revenue)} revenue · {money(prev.netProfit)} net profit
+            {t('dashboard.prev_month')}: {money(prev.revenue)} revenue · {money(prev.netProfit)} confirmed net profit ·{' '}
+            {money(prev.estimatedGrossProfit ?? 0)} estimated gross profit
           </div>
         </Card>
 
@@ -123,11 +252,15 @@ export function Dashboard() {
               />
               <ul className="mt-3 space-y-1 text-sm">
                 {data.topProducts.map((p: any) => (
-                  <li key={p.productId} className="flex justify-between">
-                    <span>{p.name}</span>
-                    <span className="text-slate-500">
-                      {p.quantity} {p.unit} · {money(p.revenue)}
-                    </span>
+                  <li key={p.productId}>
+                    <Link to={`/inventory?product=${encodeURIComponent(p.productId)}`} className="flex justify-between rounded px-1 py-0.5 hover:bg-slate-50 dark:hover:bg-slate-800">
+                      <span>{p.name}</span>
+                      <span className="text-right text-slate-500">
+                        {p.quantity} {p.unit} · {money(p.revenue)}
+                        {p.costStatus === 'unknown' && <span className="block text-[11px] text-amber-600">cost unknown — profit not determined</span>}
+                        {p.costStatus === 'estimated' && <span className="block text-[11px] text-amber-600">estimated profit</span>}
+                      </span>
+                    </Link>
                   </li>
                 ))}
               </ul>
@@ -147,11 +280,16 @@ export function Dashboard() {
           {data.lowStock.length > 0 ? (
             <ul className="space-y-2 text-sm">
               {data.lowStock.slice(0, 8).map((p: any) => (
-                <li key={p.id} className="flex items-center justify-between">
-                  <span>{p.name}</span>
-                  <span className={p.stockLevel === 'out' ? 'text-red-600' : 'text-amber-600'}>
-                    {p.quantityOnHand} {p.unit} (min {p.minStockLevel})
-                  </span>
+                <li key={p.id}>
+                  <Link
+                    to={`/inventory?product=${encodeURIComponent(p.id)}`}
+                    className="flex items-center justify-between rounded px-1 py-0.5 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    <span>{p.name}</span>
+                    <span className={p.stockLevel === 'out' ? 'text-red-600' : 'text-amber-600'}>
+                      {p.quantityOnHand} {p.unit} (min {p.minStockLevel})
+                    </span>
+                  </Link>
                 </li>
               ))}
             </ul>

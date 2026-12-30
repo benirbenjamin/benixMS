@@ -26,13 +26,22 @@ All secrets live on the **server only**. Never put them in the web, desktop or m
 | `SMTP_PASSWORD` | for email | Resend API key |
 | `SMTP_FROM_EMAIL` | for email | Verified sender address |
 | `SMTP_FROM_NAME` | no | Sender display name |
-| `BENIXPAY_BASE_URL` | for payments | BenixPay API base URL (from official docs) |
-| `BENIXPAY_API_KEY` | for payments | BenixPay API key |
-| `BENIXPAY_API_SECRET` | no | BenixPay API secret (if required) |
-| `BENIXPAY_INITIATE_PATH` | for payments | Initiate-payment path (from official docs) |
-| `BENIXPAY_VERIFY_PATH` | for payments | Verify-payment path (from official docs) |
-| `BENIXPAY_WEBHOOK_SECRET` | no | HMAC secret to verify webhooks |
+| `BENIXPAY_BASE_URL` | no | Default `https://benix.space` |
+| `BENIXPAY_API_KEY` | for payments | BenixPay merchant secret key (`bp_sec_...` / `bp_test_sec_...`) |
+| `BENIXPAY_API_SECRET` | no | Optional extra `X-API-Secret` header |
+| `BENIXPAY_INITIATE_PATH` | no | Default `/api/v1/benixpay/checkout` |
+| `BENIXPAY_VERIFY_PATH` | no | Optional status endpoint (payments settle via webhook by default) |
+| `BENIXPAY_WEBHOOK_SECRET` | for payments | Webhook signing secret; webhook URL `https://ms.benix.space/api/webhooks/benixpay` |
 | `BENIXPAY_CURRENCY` | no | Default `RWF` |
+| `WHATSAPP_ACCESS_TOKEN` | for WhatsApp | Meta System User access token for WhatsApp Cloud API |
+| `WHATSAPP_PHONE_NUMBER_ID` | for WhatsApp | Sender phone number ID from Meta WhatsApp Business |
+| `WHATSAPP_BUSINESS_ACCOUNT_ID` | no | WhatsApp Business Account (WABA) ID |
+| `WHATSAPP_API_VERSION` | no | Graph API version (default `v20.0`) |
+| `WHATSAPP_WEBHOOK_VERIFY_TOKEN` | for webhook | Any random string you also enter in Meta webhook setup |
+| `WHATSAPP_APP_SECRET` | for webhook | Meta App Secret; verifies `X-Hub-Signature-256` |
+| `WHATSAPP_TEMPLATE_NAME` | no | Approved template name for business-initiated messages (`{{1}}` = message) |
+| `WHATSAPP_TEMPLATE_LANGUAGE` | no | Template language code (default `en_US`) |
+| `WHATSAPP_DEFAULT_COUNTRY_CODE` | no | Prefix for local numbers (default `250`) |
 | `SUBSCRIPTION_GRACE_DAYS` | no | Default `14` |
 | `SYNC_MAX_INTERVAL_DAYS` | no | Default `2` |
 | `ADMIN_EMAIL` | seed | Platform admin email |
@@ -55,3 +64,4 @@ All secrets live on the **server only**. Never put them in the web, desktop or m
   VISION_NOT_CONFIGURED` and manual entry remains available.
 - **Resend**: verify your sender domain with the required SPF and DKIM records before sending.
 - **BenixPay**: see `docs/BENIXPAY.md`.
+- **WhatsApp**: see `docs/WHATSAPP.md` for the Meta app setup and template guide.

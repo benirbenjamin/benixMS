@@ -27,7 +27,7 @@ export const config = {
   env: env.NODE_ENV ?? 'development',
   isProd: env.NODE_ENV === 'production',
   port: Number(env.PORT ?? 4000),
-  appUrl: env.APP_URL ?? 'http://localhost:5173',
+  appUrl: env.APP_URL || (env.NODE_ENV === 'production' ? 'https://ms.benix.space' : 'http://localhost:5173'),
   databaseUrl: env.DATABASE_URL ?? '',
   jwt: {
     accessSecret: env.JWT_ACCESS_SECRET ?? 'dev-access-secret-change-me',
@@ -58,13 +58,25 @@ export const config = {
     fromName: env.SMTP_FROM_NAME ?? 'BenixMS',
   },
   benixpay: {
-    baseUrl: env.BENIXPAY_BASE_URL ?? '',
+    baseUrl: env.BENIXPAY_BASE_URL || 'https://benix.space',
     apiKey: env.BENIXPAY_API_KEY ?? '',
     apiSecret: env.BENIXPAY_API_SECRET ?? '',
-    initiatePath: env.BENIXPAY_INITIATE_PATH ?? '',
+    initiatePath: env.BENIXPAY_INITIATE_PATH || '/api/v1/benixpay/checkout',
     verifyPath: env.BENIXPAY_VERIFY_PATH ?? '',
     webhookSecret: env.BENIXPAY_WEBHOOK_SECRET ?? '',
     currency: env.BENIXPAY_CURRENCY ?? 'RWF',
+  },
+  whatsapp: {
+    accessToken: env.WHATSAPP_ACCESS_TOKEN ?? '',
+    phoneNumberId: env.WHATSAPP_PHONE_NUMBER_ID ?? '',
+    businessAccountId: env.WHATSAPP_BUSINESS_ACCOUNT_ID ?? '',
+    apiVersion: env.WHATSAPP_API_VERSION || 'v20.0',
+    verifyToken: env.WHATSAPP_WEBHOOK_VERIFY_TOKEN ?? '',
+    appSecret: env.WHATSAPP_APP_SECRET ?? '',
+    /// Optional approved Meta template used for business-initiated messages ({{1}} = message body).
+    templateName: env.WHATSAPP_TEMPLATE_NAME ?? '',
+    templateLanguage: env.WHATSAPP_TEMPLATE_LANGUAGE || 'en_US',
+    defaultCountryCode: env.WHATSAPP_DEFAULT_COUNTRY_CODE || '250',
   },
   policy: {
     graceDays: Number(env.SUBSCRIPTION_GRACE_DAYS ?? 14),

@@ -5,7 +5,13 @@ import { chatCompletion, extractDocumentJson, isAiConfigured, type ChatMessage }
 import { prisma } from '../db.js';
 import { ApiError } from '../lib/errors.js';
 import { toPlain } from '../lib/serialize.js';
-import { findMatchingProducts } from './product.service.js';
+import {
+  applyProductStockStatusTx,
+  createProductTx,
+  findMatchingProducts,
+  updateProductTx,
+} from './product.service.js';
+import { correctProductCostTx } from './cost-correction.service.js';
 import {
   applyCustomerPayment,
   applyExpense,
@@ -50,11 +56,12 @@ The user's effective permissions: ${perms}.
 Rules you MUST follow:
 1. Use the provided tools to fetch real business data. NEVER invent sales, profits, stock quantities, customer debts, or any business numbers. If data is missing, say so plainly.
 2. For analytics, always state the time period and the data used. Never claim something is trending without enough history — check the "hasHistory" field. Clearly distinguish gross profit from net profit, revenue from cash received, and paid from unpaid sales.
-3. To record a sale, purchase, payment, or expense, call the matching create_*_draft tool first. Then show the summary and ask the user to press the confirmation button. NEVER say a transaction was recorded until it is confirmed — the draft tools do NOT commit anything.
-4. If a product, customer or supplier is ambiguous (multiple matches), a quantity is missing, or it is unclear whether an amount is the total or a unit price, ask a clarifying question instead of guessing. For example "I sold 2 boxes of oil for 15,000" — clarify whether 15,000 is total or per box.
-5. Only do what the user's permissions allow. If a tool reports a missing permission, tell the user politely.
-6. Never reveal or access data from another business.
-7. Be concise, friendly and practical. Format money like "2,500 ${input.currency}".`;
+3. To record a sale, purchase, payment, expense, stock status change, cost correction, new product or product change (such as changing a price), call the matching *_draft tool first. Then show the summary and ask the user to press the confirmation button. NEVER say a transaction or change was recorded until it is confirmed — the draft tools do NOT commit anything.
+4. Never treat unknown stock as zero and never treat unknown purchase cost as zero. Clearly distinguish confirmed cost/profit from estimated cost/profit and unknown cost/profit. If a product's purchase cost is unknown, say revenue is recorded but confirmed profit cannot be calculated yet. Preserve historical purchase batches and costs; never overwrite old purchase prices.
+5. If a product, customer or supplier is ambiguous (multiple matches), a quantity is missing, or it is unclear whether an amount is the total or a unit price, ask a clarifying question instead of guessing. For example "I sold 2 boxes of oil for 15,000" — clarify whether 15,000 is total or per box.
+6. Only do what the user's permissions allow. If a tool reports a missing permission, tell the user politely.
+7. Never reveal or access data from another business.
+8. Be concise, friendly and practical. Format money like "2,500 ${input.currency}".`;
 }
 
 export async function handleChat(input: ChatInput) {
@@ -218,6 +225,10 @@ const CONFIRM_PERMISSION: Record<string, Permission> = {
   sale: 'sale.create',
   purchase: 'purchase.create',
   expense: 'expense.create',
+  stock_status: 'product.update',
+  cost_correction: 'product.update',
+  product_create: 'product.create',
+  product_update: 'product.update',
 };
 
 function confirmPermission(kind: string, payload: Record<string, unknown>): Permission {
@@ -305,9 +316,11 @@ export async function confirmDraft(input: {
           quantity: l.quantity,
           unit: l.unit,
           unitCost: l.unitCost,
+          costStatus: l.costStatus,
           discount: l.discount,
         })),
         extraCosts: payload.extraCosts ?? 0,
+        purchaseDate: payload.purchaseDate,
         paymentMethod: payload.paymentMethod ?? 'CASH',
         amountPaid: payload.amountPaid,
         note: payload.note,
@@ -349,6 +362,50 @@ export async function confirmDraft(input: {
       resultType = 'expense';
       resultId = out.expense.id;
       result = toPlain(out.expense);
+    } else if (draft.kind === 'stock_status') {
+      const out = await applyProductStockStatusTx(
+        tx,
+        input.businessId,
+        payload.productId,
+        {
+          stockStatus: payload.stockStatus,
+          quantity: payload.quantity,
+          reason: payload.reason,
+          note: payload.note,
+        },
+        input.userId,
+      );
+      resultType = 'product';
+      resultId = out.id;
+      result = toPlain(out);
+    } else if (draft.kind === 'cost_correction') {
+      const out = await correctProductCostTx(
+        tx,
+        input.businessId,
+        payload.productId,
+        {
+          unitCost: payload.unitCost,
+          costStatus: payload.costStatus ?? 'confirmed',
+          purchaseItemId: payload.purchaseItemId,
+          effectiveDate: payload.effectiveDate,
+          note: payload.note,
+          recalculateSales: Boolean(payload.recalculateSales),
+        },
+        input.userId,
+      );
+      resultType = 'product';
+      resultId = out.product.id;
+      result = toPlain(out);
+    } else if (draft.kind === 'product_create') {
+      const out = await createProductTx(tx, input.businessId, payload.product);
+      resultType = 'product';
+      resultId = out.id;
+      result = toPlain(out);
+    } else if (draft.kind === 'product_update') {
+      const out = await updateProductTx(tx, input.businessId, payload.productId, payload.changes ?? {});
+      resultType = 'product';
+      resultId = out.id;
+      result = toPlain(out);
     } else {
       throw new ApiError(400, 'UNKNOWN_DRAFT_KIND', 'Unknown draft type');
     }

@@ -39,6 +39,8 @@ export interface ApiClientConfig {
   onTokens?: (tokens: AuthTokens | null) => void;
   onUnauthorized?: () => void;
   fetchImpl?: typeof fetch;
+  /** Abort stalled requests after this many milliseconds (default 2 minutes). */
+  timeoutMs?: number;
 }
 
 interface RequestOptions {
@@ -63,6 +65,7 @@ export class BenixClient {
   private getTokens?: () => AuthTokens | null;
   private onTokens?: (tokens: AuthTokens | null) => void;
   private onUnauthorized?: () => void;
+  private timeoutMs: number;
   private refreshInFlight: Promise<AuthTokens | null> | null = null;
 
   constructor(config: ApiClientConfig) {
@@ -71,6 +74,7 @@ export class BenixClient {
     this.getTokens = config.getTokens;
     this.onTokens = config.onTokens;
     this.onUnauthorized = config.onUnauthorized;
+    this.timeoutMs = config.timeoutMs ?? 120000;
   }
 
   private async rawRequest(
@@ -85,12 +89,25 @@ export class BenixClient {
       const token = this.getTokens?.()?.accessToken;
       if (token) headers.Authorization = `Bearer ${token}`;
     }
-    const res = await this.fetchImpl(`${this.baseUrl}${path}${buildQuery(opts.query)}`, {
-      method,
-      headers,
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-      credentials: 'include',
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.baseUrl}${path}${buildQuery(opts.query)}`, {
+        method,
+        headers,
+        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+        credentials: 'include',
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (err instanceof Error && (err.name === 'AbortError' || err.message.toLowerCase().includes('aborted'))) {
+        throw new ApiClientError(408, 'REQUEST_TIMEOUT', 'The server did not respond in time. Please check your connection and try again.');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
 
     if (res.status === 401 && opts.auth !== false && retry) {
       const refreshed = await this.refresh();
@@ -240,6 +257,21 @@ export class BenixClient {
   updateProduct(businessId: string, productId: string, input: Record<string, unknown>) {
     return this.request<any>('PATCH', `/api/businesses/${businessId}/products/${productId}`, { body: input });
   }
+  updateProductStockStatus(businessId: string, productId: string, input: Record<string, unknown>) {
+    return this.request<any>('PATCH', `/api/businesses/${businessId}/products/${productId}/stock-status`, { body: input });
+  }
+  correctProductCost(businessId: string, productId: string, input: Record<string, unknown>) {
+    return this.request<any>('POST', `/api/businesses/${businessId}/products/${productId}/cost-corrections`, { body: input });
+  }
+  productPurchaseCosts(businessId: string, productId: string) {
+    return this.request<any>('GET', `/api/businesses/${businessId}/products/${productId}/purchase-costs`);
+  }
+  productProfitAnalytics(businessId: string, productId: string, query?: Record<string, string | number | undefined | null>) {
+    return this.request<any>('GET', `/api/businesses/${businessId}/products/${productId}/profit-analytics`, { query });
+  }
+  incompleteRecords(businessId: string) {
+    return this.request<any>('GET', `/api/businesses/${businessId}/analytics/incomplete-records`);
+  }
   deleteProduct(businessId: string, productId: string) {
     return this.request<any>('DELETE', `/api/businesses/${businessId}/products/${productId}`);
   }
@@ -269,11 +301,17 @@ export class BenixClient {
   getSale(businessId: string, saleId: string) {
     return this.request<any>('GET', `/api/businesses/${businessId}/sales/${saleId}`);
   }
+  updateSale(businessId: string, saleId: string, input: Record<string, unknown>) {
+    return this.request<any>('PATCH', `/api/businesses/${businessId}/sales/${saleId}`, { body: input });
+  }
   returnSale(businessId: string, saleId: string, input: Record<string, unknown>) {
     return this.request<any>('POST', `/api/businesses/${businessId}/sales/${saleId}/return`, { body: input });
   }
   emailInvoice(businessId: string, saleId: string, email?: string) {
     return this.request<any>('POST', `/api/businesses/${businessId}/sales/${saleId}/invoice/email`, { body: { email } });
+  }
+  whatsappInvoice(businessId: string, saleId: string, input: { phone?: string; message?: string } = {}) {
+    return this.request<any>('POST', `/api/businesses/${businessId}/sales/${saleId}/invoice/whatsapp`, { body: input });
   }
 
   // ── Purchases ────────────────────────────────────────────────────────────
@@ -417,6 +455,9 @@ export class BenixClient {
   markNotificationRead(businessId: string, notificationId: string) {
     return this.request<any>('POST', `/api/businesses/${businessId}/notifications/${notificationId}/read`, { body: {} });
   }
+  markAllNotificationsRead(businessId: string) {
+    return this.request<any>('POST', `/api/businesses/${businessId}/notifications/read-all`, { body: {} });
+  }
 
   // ── Admin ────────────────────────────────────────────────────────────────
   adminOverview() {
@@ -424,6 +465,36 @@ export class BenixClient {
   }
   adminListBusinesses(query?: Record<string, string | number | undefined | null>) {
     return this.request<any>('GET', '/api/admin/businesses', { query });
+  }
+  adminListUsers(query?: Record<string, string | number | undefined | null>) {
+    return this.request<any[]>('GET', '/api/admin/users', { query });
+  }
+  adminUpdateUser(userId: string, input: Record<string, unknown>) {
+    return this.request<any>('PATCH', `/api/admin/users/${userId}`, { body: input });
+  }
+  adminListPlans() {
+    return this.request<any[]>('GET', '/api/admin/plans');
+  }
+  adminUpdateBusinessSubscription(businessId: string, input: Record<string, unknown>) {
+    return this.request<any>('PATCH', `/api/admin/businesses/${businessId}/subscription`, { body: input });
+  }
+  adminCreateManualPayment(businessId: string, input: Record<string, unknown>) {
+    return this.request<any>('POST', `/api/admin/businesses/${businessId}/payments/manual`, { body: input });
+  }
+  adminConfirmPayment(paymentId: string, input: Record<string, unknown>) {
+    return this.request<any>('POST', `/api/admin/payments/${paymentId}/confirm`, { body: input });
+  }
+  adminCancelPayment(paymentId: string) {
+    return this.request<any>('POST', `/api/admin/payments/${paymentId}/cancel`, { body: {} });
+  }
+  adminSendPaymentMessage(paymentId: string, input: Record<string, unknown>) {
+    return this.request<any>('POST', `/api/admin/payments/${paymentId}/message`, { body: input });
+  }
+  adminWhatsAppLogs() {
+    return this.request<any[]>('GET', '/api/admin/whatsapp/logs');
+  }
+  adminTestWhatsApp(input: { phone: string; message: string }) {
+    return this.request<any>('POST', '/api/admin/whatsapp/test', { body: input });
   }
   adminCreatePlan(input: Record<string, unknown>) {
     return this.request<any>('POST', '/api/admin/plans', { body: input });

@@ -6,6 +6,7 @@ import {
   createProductSchema,
   createPurchaseSchema,
   createSaleSchema,
+  costCorrectionSchema,
   customerSchema,
   debtReminderSchema,
   expenseSchema,
@@ -14,20 +15,29 @@ import {
   paymentSchema,
   saleReturnSchema,
   stockAdjustSchema,
+  stockStatusSchema,
   stockTransferSchema,
   supplierSchema,
   updateBusinessSchema,
   updateMemberSchema,
   updateProductSchema,
+  updateSaleSchema,
 } from '@benixms/shared';
 import { config } from '../config.js';
 import { prisma } from '../db.js';
 import { queueEmail } from '../email/service.js';
+import { writeAudit } from '../lib/audit.js';
 import { ApiError } from '../lib/errors.js';
 import { asyncHandler, created, ok } from '../lib/http.js';
 import { toPlain } from '../lib/serialize.js';
 import { requirePermission } from '../middleware/auth.js';
+import {
+  getIncompleteRecords,
+  getProductProfitAnalytics,
+  getProductPurchaseCostAnalytics,
+} from '../services/analytics.service.js';
 import * as businessService from '../services/business.service.js';
+import { correctProductCost } from '../services/cost-correction.service.js';
 import * as productService from '../services/product.service.js';
 import {
   applyCustomerPayment,
@@ -36,6 +46,7 @@ import {
   applyPurchaseReturn,
   applySale,
   applySaleReturn,
+  applySaleUpdate,
   applyStockAdjustment,
   applyStockTransfer,
   applySupplierPayment,
@@ -53,11 +64,12 @@ import {
   assertWritable,
   completeSubscriptionPayment,
   findSubscriptionPayment,
+  effectivePriceForMonths,
   getSubscriptionState,
-  priceForMonths,
 } from '../services/subscription.service.js';
 import { initiatePayment, isBenixPayConfigured, verifyPayment } from '../services/benixpay.service.js';
 import { getSyncStatus, pullSync, pushSync } from '../services/sync.service.js';
+import { sendWhatsAppMessage } from '../services/whatsapp.service.js';
 import aiRouter from './ai.routes.js';
 
 const router = Router({ mergeParams: true });
@@ -202,6 +214,57 @@ router.delete(
   asyncHandler(async (req, res) => ok(res, await productService.deleteProduct(bId(req), req.params.productId))),
 );
 
+router.patch(
+  '/products/:productId/stock-status',
+  requirePermission('product.update'),
+  asyncHandler(async (req, res) => {
+    const input = stockStatusSchema.parse(req.body);
+    const updated = await productService.updateProductStockStatus(bId(req), req.params.productId, input, req.user!.id);
+    await writeAudit({
+      req,
+      businessId: bId(req),
+      action: 'product.stock_status',
+      entityType: 'Product',
+      entityId: req.params.productId,
+      metadata: { ...input, previousStatus: updated.previousStatus, previousQuantity: updated.previousQuantity },
+    });
+    return ok(res, toPlain(updated));
+  }),
+);
+
+router.post(
+  '/products/:productId/cost-corrections',
+  requirePermission('product.update'),
+  asyncHandler(async (req, res) => {
+    const input = costCorrectionSchema.parse(req.body);
+    const result = await correctProductCost(bId(req), req.params.productId, input, req.user!.id);
+    return ok(res, toPlain(result));
+  }),
+);
+
+router.get(
+  '/products/:productId/purchase-costs',
+  requirePermission('product.view'),
+  asyncHandler(async (req, res) => ok(res, await getProductPurchaseCostAnalytics(bId(req), req.params.productId))),
+);
+
+router.get(
+  '/products/:productId/profit-analytics',
+  requirePermission('report.view'),
+  asyncHandler(async (req, res) => {
+    const period = typeof req.query.period === 'string' ? req.query.period : 'this_month';
+    const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+    const to = typeof req.query.to === 'string' ? req.query.to : undefined;
+    return ok(res, await getProductProfitAnalytics(bId(req), req.params.productId, { period, from, to }));
+  }),
+);
+
+router.get(
+  '/analytics/incomplete-records',
+  requirePermission('report.view'),
+  asyncHandler(async (req, res) => ok(res, await getIncompleteRecords(bId(req)))),
+);
+
 // ── Stock adjustments / transfers / movements ────────────────────────────
 router.post(
   '/stock/adjust',
@@ -285,6 +348,19 @@ router.get(
     });
     if (!sale) throw new ApiError(404, 'SALE_NOT_FOUND', 'Sale not found');
     return ok(res, toPlain(sale));
+  }),
+);
+
+router.patch(
+  '/sales/:saleId',
+  requirePermission('sale.create'),
+  asyncHandler(async (req, res) => {
+    const input = updateSaleSchema.parse(req.body);
+    await assertWritable(bId(req));
+    const result = await runInTransaction((tx) =>
+      applySaleUpdate(tx, { businessId: bId(req), userId: req.user!.id }, req.params.saleId, input),
+    );
+    return ok(res, toPlain(result.sale));
   }),
 );
 
@@ -400,7 +476,57 @@ router.post(
       relatedType: 'sale',
       relatedId: sale.id,
     });
-    return ok(res, { queued: true, emailLogId: log?.id, status: log?.status });
+    const whatsapp = sale.customer?.phone
+      ? await sendWhatsAppMessage({
+          to: sale.customer.phone,
+          businessId: bId(req),
+          relatedType: 'sale',
+          relatedId: sale.id,
+          message:
+            `${business.name} — Invoice ${sale.number}\n` +
+            `Total: ${formatMoney(Number(sale.total), business.currency)}\n` +
+            `Paid: ${formatMoney(Number(sale.amountPaid), business.currency)}\n` +
+            `Balance due: ${formatMoney(Number(sale.balanceDue), business.currency)}\n` +
+            `Thank you for your business.`,
+        })
+      : { sent: false, status: 'SKIPPED', skipped: 'Customer has no phone number' };
+    return ok(res, { queued: true, emailLogId: log?.id, status: log?.status, whatsapp });
+  }),
+);
+
+router.post(
+  '/sales/:saleId/invoice/whatsapp',
+  requirePermission('invoice.send'),
+  asyncHandler(async (req, res) => {
+    const sale = await prisma.sale.findFirst({
+      where: { id: req.params.saleId, businessId: bId(req) },
+      include: { items: true, customer: true },
+    });
+    if (!sale) throw new ApiError(404, 'SALE_NOT_FOUND', 'Sale not found');
+    const phone =
+      (typeof req.body?.phone === 'string' && req.body.phone) || sale.customer?.phone || '';
+    if (!phone) throw new ApiError(400, 'PHONE_REQUIRED', 'No customer phone number is available');
+    const business = req.business!;
+    const customMessage = typeof req.body?.message === 'string' && req.body.message.trim() ? req.body.message.trim() : null;
+    const message =
+      customMessage ??
+      `${business.name} — Invoice ${sale.number}\n` +
+        `Items: ${sale.items.map((i) => `${Number(i.enteredQuantity ?? i.quantity)} ${i.unit} ${i.productName}`).join(', ')}\n` +
+        `Total: ${formatMoney(Number(sale.total), business.currency)}\n` +
+        `Paid: ${formatMoney(Number(sale.amountPaid), business.currency)}\n` +
+        `Balance due: ${formatMoney(Number(sale.balanceDue), business.currency)}\n` +
+        `Thank you for your business.`;
+    const result = await sendWhatsAppMessage({
+      to: phone,
+      message,
+      businessId: bId(req),
+      relatedType: 'sale',
+      relatedId: sale.id,
+    });
+    if (!result.sent && result.skipped && result.skipped !== 'WhatsApp is not configured') {
+      throw new ApiError(400, 'WHATSAPP_ERROR', result.skipped);
+    }
+    return ok(res, result);
   }),
 );
 
@@ -706,11 +832,17 @@ router.get(
     ];
     ws.addRows([
       { metric: 'Period', value: `${report.period.from.toDateString()} - ${report.period.to.toDateString()}` },
-      { metric: 'Revenue', value: report.revenue },
-      { metric: 'Cost of goods sold', value: report.cogs },
-      { metric: 'Gross profit', value: report.grossProfit },
+      { metric: 'Revenue (recorded)', value: report.revenue },
+      { metric: 'Revenue with confirmed costs', value: report.confirmedRevenue },
+      { metric: 'Revenue with estimated costs', value: report.estimatedRevenue },
+      { metric: 'Revenue with unknown costs', value: report.unknownCostRevenue },
+      { metric: 'Confirmed cost of goods sold', value: report.confirmedCogs },
+      { metric: 'Estimated cost of goods sold', value: report.estimatedCogs },
+      { metric: 'Confirmed gross profit', value: report.confirmedGrossProfit },
+      { metric: 'Estimated gross profit', value: report.estimatedGrossProfit },
+      { metric: 'Profit completeness', value: report.profitCompleteness },
       { metric: 'Operating expenses', value: report.expenses },
-      { metric: 'Net profit', value: report.netProfit },
+      { metric: 'Confirmed net profit', value: report.confirmedNetProfit },
       { metric: 'Money received', value: report.cashReceived },
       { metric: 'Purchases', value: report.purchases.total },
       { metric: 'Customer debts', value: report.customerDebts },
@@ -796,10 +928,22 @@ router.post(
   requirePermission('business.view'),
   asyncHandler(async (req, res) => {
     await prisma.notification.updateMany({
-      where: { id: req.params.notificationId, businessId: bId(req) },
+      where: { id: req.params.notificationId, businessId: bId(req), OR: [{ userId: null }, { userId: req.user!.id }] },
       data: { readAt: new Date() },
     });
     return ok(res, { ok: true });
+  }),
+);
+
+router.post(
+  '/notifications/read-all',
+  requirePermission('business.view'),
+  asyncHandler(async (req, res) => {
+    const result = await prisma.notification.updateMany({
+      where: { businessId: bId(req), readAt: null, OR: [{ userId: null }, { userId: req.user!.id }] },
+      data: { readAt: new Date() },
+    });
+    return ok(res, { ok: true, updated: result.count });
   }),
 );
 
@@ -827,7 +971,12 @@ router.post(
     const months = Math.max(1, Math.min(36, Number(req.body?.months ?? 1)));
     const plan = await prisma.subscriptionPlan.findUnique({ where: { id: planId } });
     if (!plan || !plan.isActive) throw new ApiError(404, 'PLAN_NOT_FOUND', 'Subscription plan not found');
-    const amount = priceForMonths(plan, months);
+    const state = await getSubscriptionState(bId(req));
+    const customPrice =
+      state.subscription && state.subscription.planId === plan.id && state.subscription.customMonthlyPrice != null
+        ? Number(state.subscription.customMonthlyPrice)
+        : null;
+    const amount = effectivePriceForMonths(plan, months, customPrice);
     const reference = `SUB-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
     const currency = config.benixpay.currency || req.business!.currency;
     const payment = await prisma.subscriptionPayment.create({
@@ -850,6 +999,7 @@ router.post(
         description: `${plan.name} subscription (${months} month(s))`,
         callbackUrl: `${config.appUrl}/subscription?reference=${reference}`,
         customerEmail: req.user!.email,
+        customerPhone: req.business?.phone ?? undefined,
       });
       await prisma.subscriptionPayment.update({
         where: { id: payment.id },
@@ -858,6 +1008,7 @@ router.post(
       return created(res, {
         payment: toPlain(payment),
         reference: init.reference,
+        transactionId: init.transactionId,
         checkoutUrl: init.checkoutUrl,
         status: init.status,
       });
@@ -876,7 +1027,7 @@ router.get(
   asyncHandler(async (req, res) => {
     let payment = await findSubscriptionPayment(bId(req), req.params.reference);
     if (!payment) throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment not found');
-    if (payment.status === 'PENDING' && isBenixPayConfigured() && payment.providerReference) {
+    if (payment.status === 'PENDING' && isBenixPayConfigured() && config.benixpay.verifyPath && payment.providerReference) {
       try {
         const verified = await verifyPayment(payment.providerReference);
         if (verified.paid) {

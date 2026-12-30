@@ -14,10 +14,11 @@ import { prisma } from '../db.js';
 import { ApiError } from '../lib/errors.js';
 import { resolvePeriod } from '../lib/periods.js';
 import {
-  createCategory,
-  createProduct,
-  findMatchingProducts,
-} from '../services/product.service.js';
+  getIncompleteRecords,
+  getProductProfitAnalytics,
+  getProductPurchaseCostAnalytics,
+} from '../services/analytics.service.js';
+import { findMatchingProducts } from '../services/product.service.js';
 import {
   getBestSelling,
   getCustomerDebts,
@@ -81,6 +82,7 @@ function requiredPermission(name: AiToolName, args: Record<string, unknown>): Pe
     case 'get_stock_balance':
     case 'get_low_stock_products':
     case 'get_expiring_products':
+    case 'get_product_cost_history':
       return ['product.view', 'stock.view'];
     case 'get_sales_summary':
     case 'list_invoices':
@@ -88,7 +90,15 @@ function requiredPermission(name: AiToolName, args: Record<string, unknown>): Pe
     case 'get_profit_summary':
     case 'get_trending_products':
     case 'get_business_report':
+    case 'get_product_profit':
+    case 'get_incomplete_records':
       return ['report.view'];
+    case 'create_stock_status_draft':
+      return ['product.update', 'stock.adjust'];
+    case 'create_cost_correction_draft':
+      return ['product.update', 'purchase.price_edit'];
+    case 'update_product_draft':
+      return ['product.update'];
     case 'get_customer_debts':
     case 'get_customer_balance':
       return ['customer.view'];
@@ -157,6 +167,8 @@ interface ResolvedProduct {
   sellingPrice: number;
   weightedAvgCost: number;
   quantityOnHand: number;
+  stockStatus: string;
+  costStatus: string;
 }
 
 async function resolveProductRef(
@@ -211,6 +223,8 @@ function castProduct(p: {
   sellingPrice: unknown;
   weightedAvgCost: unknown;
   quantityOnHand: unknown;
+  stockStatus?: string | null;
+  costStatus?: string | null;
 }) {
   return {
     id: p.id,
@@ -219,6 +233,8 @@ function castProduct(p: {
     sellingPrice: Number(p.sellingPrice),
     weightedAvgCost: Number(p.weightedAvgCost),
     quantityOnHand: Number(p.quantityOnHand),
+    stockStatus: p.stockStatus ?? 'known',
+    costStatus: p.costStatus ?? 'unknown',
   };
 }
 
@@ -357,8 +373,10 @@ async function runTool(ctx: AiToolContext, name: AiToolName, args: Record<string
           name: p.name,
           unit: p.unit,
           sellingPrice: Number(p.sellingPrice),
-          purchasePrice: Number(p.purchasePrice),
-          stock: Number(p.quantityOnHand),
+          purchasePrice: p.costStatus === 'unknown' ? null : Number(p.purchasePrice),
+          stock: p.stockStatus === 'known' || p.stockStatus === 'out_of_stock' ? Number(p.quantityOnHand) : null,
+          stockStatus: p.stockStatus,
+          costStatus: p.costStatus,
           barcode: p.barcode,
           aliases: p.aliases.map((a) => a.alias),
         })),
@@ -380,10 +398,12 @@ async function runTool(ctx: AiToolContext, name: AiToolName, args: Record<string
         brand: full!.brand?.name ?? null,
         sku: full!.sku,
         barcode: full!.barcode,
-        purchasePrice: Number(full!.purchasePrice),
+        purchasePrice: full!.costStatus === 'unknown' ? null : Number(full!.purchasePrice),
+        costStatus: full!.costStatus,
         sellingPrice: Number(full!.sellingPrice),
-        avgCost: Number(full!.weightedAvgCost),
-        stock: Number(full!.quantityOnHand),
+        avgCost: full!.costStatus === 'unknown' ? null : Number(full!.weightedAvgCost),
+        stock: full!.stockStatus === 'known' || full!.stockStatus === 'out_of_stock' ? Number(full!.quantityOnHand) : null,
+        stockStatus: full!.stockStatus,
         minStockLevel: Number(full!.minStockLevel),
         aliases: full!.aliases.map((a) => a.alias),
         expiryDate: full!.expiryDate,
@@ -393,13 +413,23 @@ async function runTool(ctx: AiToolContext, name: AiToolName, args: Record<string
       if (args.productId || args.productName) {
         const { product } = await resolveProductRef(businessId, args);
         const p = await prisma.product.findUnique({ where: { id: product.id } });
+        const stockKnown = p!.stockStatus === 'known' || p!.stockStatus === 'out_of_stock';
+        const costKnown = p!.costStatus === 'confirmed' || p!.costStatus === 'estimated';
         return {
           productId: p!.id,
           name: p!.name,
           unit: p!.unit,
-          quantityOnHand: Number(p!.quantityOnHand),
+          quantityOnHand: stockKnown ? Number(p!.quantityOnHand) : null,
+          stockStatus: p!.stockStatus,
+          costStatus: p!.costStatus,
+          costReliability: p!.costStatus,
           minStockLevel: Number(p!.minStockLevel),
-          value: roundMoney(Number(p!.quantityOnHand) * Number(p!.weightedAvgCost)),
+          value: stockKnown && costKnown ? roundMoney(Number(p!.quantityOnHand) * Number(p!.weightedAvgCost)) : null,
+          note: stockKnown
+            ? costKnown
+              ? null
+              : 'Stock value is unavailable because the purchase cost is unknown or estimated.'
+            : 'Stock quantity is unknown. It is not treated as zero.',
         };
       }
       const where: Record<string, unknown> = { businessId, deletedAt: null };
@@ -407,14 +437,23 @@ async function runTool(ctx: AiToolContext, name: AiToolName, args: Record<string
         where.category = { name: { contains: args.categoryName, mode: 'insensitive' } };
       }
       const products = await prisma.product.findMany({ where: where as never });
+      const reliableValue = products.reduce((a, p) => {
+        const stockKnown = p.stockStatus === 'known' || p.stockStatus === 'out_of_stock';
+        const costKnown = p.costStatus === 'confirmed' || p.costStatus === 'estimated';
+        return stockKnown && costKnown ? a + Number(p.quantityOnHand) * Number(p.weightedAvgCost) : a;
+      }, 0);
       return {
         count: products.length,
-        totalValue: roundMoney(products.reduce((a, p) => a + Number(p.quantityOnHand) * Number(p.weightedAvgCost), 0)),
+        totalValue: roundMoney(reliableValue),
+        incompleteStockProducts: products.filter((p) => p.stockStatus !== 'known' && p.stockStatus !== 'out_of_stock').length,
+        unknownCostProducts: products.filter((p) => p.costStatus === 'unknown').length,
         products: products.map((p) => ({
           productId: p.id,
           name: p.name,
           unit: p.unit,
-          quantityOnHand: Number(p.quantityOnHand),
+          quantityOnHand: p.stockStatus === 'known' || p.stockStatus === 'out_of_stock' ? Number(p.quantityOnHand) : null,
+          stockStatus: p.stockStatus,
+          costStatus: p.costStatus,
           minStockLevel: Number(p.minStockLevel),
         })),
       };
@@ -525,6 +564,21 @@ async function runTool(ctx: AiToolContext, name: AiToolName, args: Record<string
         message: state.access.message,
       };
     }
+    case 'get_product_cost_history': {
+      const { product } = await resolveProductRef(businessId, args);
+      return getProductPurchaseCostAnalytics(businessId, product.id);
+    }
+    case 'get_product_profit': {
+      const { product } = await resolveProductRef(businessId, args);
+      return getProductProfitAnalytics(businessId, product.id, {
+        period: args.period,
+        from: args.from,
+        to: args.to,
+      });
+    }
+    case 'get_incomplete_records': {
+      return getIncompleteRecords(businessId);
+    }
     case 'create_sale_draft': {
       const lines: Record<string, unknown>[] = [];
       const resolvedLines: {
@@ -536,13 +590,16 @@ async function runTool(ctx: AiToolContext, name: AiToolName, args: Record<string
         unitPrice: number;
         discount: number;
         lineTotal: number;
-        availableStock: number;
+        availableStock: number | null;
+        stockStatus: string;
         sufficientStock: boolean;
         cogs: number;
+        costStatus: string;
         priceDiffers: boolean;
       }[] = [];
       let subtotal = 0;
       let estimatedCogs = 0;
+      let costStatusOverall: 'confirmed' | 'estimated' | 'unknown' = 'confirmed';
       for (const item of args.items) {
         const { product } = await resolveProductRef(businessId, item);
         const enteredQty = item.quantity;
@@ -552,10 +609,14 @@ async function runTool(ctx: AiToolContext, name: AiToolName, args: Record<string
         const unitPrice = item.unitPrice ?? registeredPrice;
         const discount = item.discount ?? 0;
         const lineTotal = roundMoney(Math.max(0, enteredQty * unitPrice - discount));
-        const cogs = roundMoney(baseQty * product.weightedAvgCost);
-        const sufficient = product.quantityOnHand >= baseQty;
+        const costStatus = product.costStatus === 'unknown' ? 'unknown' : product.costStatus === 'estimated' ? 'estimated' : 'confirmed';
+        if (costStatus === 'unknown') costStatusOverall = 'unknown';
+        else if (costStatus === 'estimated' && costStatusOverall !== 'unknown') costStatusOverall = 'estimated';
+        const cogs = costStatus === 'unknown' ? 0 : roundMoney(baseQty * product.weightedAvgCost);
+        const stockKnown = product.stockStatus === 'known' || product.stockStatus === 'out_of_stock';
+        const sufficient = stockKnown ? product.quantityOnHand >= baseQty : true;
         subtotal = roundMoney(subtotal + lineTotal);
-        estimatedCogs = roundMoney(estimatedCogs + cogs);
+        if (costStatus !== 'unknown') estimatedCogs = roundMoney(estimatedCogs + cogs);
         const priceDiffers = item.unitPrice !== undefined && Math.abs(unitPrice - registeredPrice) > 0.0001;
         resolvedLines.push({
           productId: product.id,
@@ -566,8 +627,10 @@ async function runTool(ctx: AiToolContext, name: AiToolName, args: Record<string
           unitPrice,
           discount,
           lineTotal,
-          availableStock: product.quantityOnHand,
+          availableStock: stockKnown ? product.quantityOnHand : null,
+          stockStatus: product.stockStatus,
           sufficientStock: sufficient,
+          costStatus,
           cogs,
           priceDiffers,
         });
@@ -577,11 +640,19 @@ async function runTool(ctx: AiToolContext, name: AiToolName, args: Record<string
       const paymentMethod = args.paymentMethod ?? 'CASH';
       const amountPaid = roundMoney(args.amountPaid ?? (paymentMethod === 'CREDIT' ? 0 : total));
       const customer = await resolveCustomer(businessId, { customerId: args.customerId, customerName: args.customerName });
-      const estimatedGrossProfit = roundMoney(total - estimatedCogs);
+      const estimatedGrossProfit = costStatusOverall === 'unknown' ? null : roundMoney(total - estimatedCogs);
       const warnings: string[] = [];
       for (const l of resolvedLines) {
         if (l.priceDiffers) warnings.push(`Price for ${l.productName} (${l.unitPrice}) differs from the registered price.`);
-        if (!l.sufficientStock) warnings.push(`Only ${l.availableStock} ${l.unit} of ${l.productName} in stock.`);
+        if (l.availableStock !== null && !l.sufficientStock) warnings.push(`Only ${l.availableStock} ${l.unit} of ${l.productName} in stock.`);
+        if (l.stockStatus !== 'known' && l.stockStatus !== 'out_of_stock') {
+          warnings.push(`Stock quantity for ${l.productName} is unknown; remaining stock will not be calculated.`);
+        }
+        if (l.costStatus === 'unknown') {
+          warnings.push(`Purchase cost for ${l.productName} is unknown. Revenue will be recorded, but confirmed profit cannot be calculated yet.`);
+        } else if (l.costStatus === 'estimated') {
+          warnings.push(`Purchase cost for ${l.productName} is only estimated; profit will be shown as estimated, not confirmed.`);
+        }
       }
       const draftPayload = {
         customerId: customer?.id ?? null,
@@ -595,13 +666,17 @@ async function runTool(ctx: AiToolContext, name: AiToolName, args: Record<string
           discount: l.discount,
           lineTotal: l.lineTotal,
           availableStock: l.availableStock,
-          needsReview: l.priceDiffers || !l.sufficientStock,
+          costStatus: l.costStatus,
+          needsReview: l.priceDiffers || !l.sufficientStock || l.costStatus !== 'confirmed',
         })),
         subtotal,
         discount,
         total,
         estimatedCogs,
         estimatedGrossProfit,
+        costStatus: costStatusOverall,
+        profitCompleteness: costStatusOverall === 'confirmed' ? 'complete' : costStatusOverall === 'estimated' ? 'estimated' : 'incomplete',
+        unknownCostRevenue: costStatusOverall === 'unknown' ? roundMoney(resolvedLines.filter((l) => l.costStatus === 'unknown').reduce((a, l) => a + l.lineTotal, 0)) : 0,
         paymentMethod,
         amountPaid,
         note: args.note,
@@ -619,18 +694,24 @@ async function runTool(ctx: AiToolContext, name: AiToolName, args: Record<string
             unit: l.unit,
             unitPrice: l.unitPrice,
             lineTotal: l.lineTotal,
+            costStatus: l.costStatus,
           })),
           subtotal,
           discount,
           total,
           estimatedCogs,
           estimatedGrossProfit,
+          costStatus: costStatusOverall,
+          profitCompleteness: costStatusOverall === 'confirmed' ? 'complete' : costStatusOverall === 'estimated' ? 'estimated' : 'incomplete',
           paymentMethod,
           amountPaid,
         },
         warnings,
         message:
-          'Sale draft prepared. It has NOT been recorded. The user must press the confirmation button; only then will it be saved.',
+          'Sale draft prepared. It has NOT been recorded. The user must press the confirmation button; only then will it be saved.' +
+          (costStatusOverall === 'unknown'
+            ? ' Note: purchase cost is unknown for some items, so confirmed profit is not yet determined.'
+            : ''),
       };
     }
     case 'create_purchase_draft': {
@@ -641,6 +722,7 @@ async function runTool(ctx: AiToolContext, name: AiToolName, args: Record<string
         baseQuantity: number;
         unit: string;
         unitCost: number;
+        costStatus: string;
         discount: number;
         lineTotal: number;
         landedUnitCost: number;
@@ -662,6 +744,7 @@ async function runTool(ctx: AiToolContext, name: AiToolName, args: Record<string
           baseQuantity: baseQty,
           unit,
           unitCost: item.unitCost,
+          costStatus: item.costStatus ?? 'confirmed',
           discount,
           lineTotal,
           landedUnitCost,
@@ -681,12 +764,14 @@ async function runTool(ctx: AiToolContext, name: AiToolName, args: Record<string
           quantity: l.quantity,
           unit: l.unit,
           unitCost: l.unitCost,
+          costStatus: l.costStatus,
           discount: l.discount,
           lineTotal: l.lineTotal,
         })),
         itemsSubtotal,
         extraCosts,
         total,
+        purchaseDate: args.purchaseDate,
         paymentMethod,
         amountPaid,
         note: args.note,
@@ -703,6 +788,7 @@ async function runTool(ctx: AiToolContext, name: AiToolName, args: Record<string
             quantity: l.quantity,
             unit: l.unit,
             unitCost: l.unitCost,
+            costStatus: l.costStatus,
             lineTotal: l.lineTotal,
           })),
           itemsSubtotal,
@@ -711,7 +797,8 @@ async function runTool(ctx: AiToolContext, name: AiToolName, args: Record<string
           paymentMethod,
           amountPaid,
         },
-        message: 'Purchase draft prepared. It has NOT been recorded until the user confirms.',
+        message:
+          'Purchase draft prepared as a new cost batch (existing purchase costs are preserved). It has NOT been recorded until the user confirms.',
       };
     }
     case 'create_payment_draft': {
@@ -764,29 +851,152 @@ async function runTool(ctx: AiToolContext, name: AiToolName, args: Record<string
       };
     }
     case 'create_product': {
-      let categoryId: string | undefined;
-      if (args.categoryName) {
-        const cat = await createCategory(businessId, args.categoryName);
-        categoryId = cat.id;
-      }
-      const product = await createProduct(businessId, {
+      const productPayload = {
         name: args.name,
         unit: args.unit ?? 'pcs',
-        purchasePrice: args.purchasePrice ?? 0,
+        ...(args.purchasePrice !== undefined ? { purchasePrice: args.purchasePrice } : {}),
+        ...(args.costStatus ? { costStatus: args.costStatus } : {}),
         sellingPrice: args.sellingPrice ?? 0,
         minStockLevel: args.minStockLevel ?? 0,
+        ...(args.quantityOnHand !== undefined ? { quantityOnHand: args.quantityOnHand } : {}),
+        ...(args.stockStatus ? { stockStatus: args.stockStatus } : {}),
+        ...(args.categoryName ? { categoryName: args.categoryName } : {}),
         sku: args.sku,
         barcode: args.barcode,
         aliases: args.aliases,
-        categoryId,
-      });
+      };
+      const draftPayload = { product: productPayload };
+      const draft = await persistDraft(ctx, 'product_create', draftPayload);
       return {
+        draftId: draft.id,
+        kind: 'product_create',
+        status: 'pending_confirmation',
+        summary: productPayload,
+        message:
+          'New product draft prepared. It has NOT been saved until the user confirms.' +
+          (args.costStatus === 'unknown' || (args.purchasePrice === undefined && !args.costStatus)
+            ? ' Purchase cost is unknown; confirmed profit will not be fabricated.'
+            : ''),
+      };
+    }
+    case 'update_product_draft': {
+      const { product } = await resolveProductRef(businessId, args);
+      const full = await prisma.product.findUnique({ where: { id: product.id } });
+      const changes: Record<string, unknown> = {};
+      const fields = [
+        'name',
+        'unit',
+        'sellingPrice',
+        'purchasePrice',
+        'costStatus',
+        'minStockLevel',
+        'categoryName',
+        'brandName',
+        'description',
+        'sku',
+        'barcode',
+        'aliases',
+      ] as const;
+      for (const field of fields) {
+        if (args[field] !== undefined) changes[field] = args[field];
+      }
+      if (Object.keys(changes).length === 0) {
+        throw new NeedsClarification({
+          needsClarification: true,
+          reason: 'no_changes',
+          message: 'What should I change on this product?',
+        });
+      }
+      const draftPayload = {
         productId: product.id,
-        name: product.name,
-        unit: product.unit,
-        sellingPrice: Number(product.sellingPrice),
-        purchasePrice: Number(product.purchasePrice),
-        message: 'Product created.',
+        productName: product.name,
+        changes,
+        reason: args.reason,
+      };
+      const draft = await persistDraft(ctx, 'product_update', draftPayload);
+      return {
+        draftId: draft.id,
+        kind: 'product_update',
+        status: 'pending_confirmation',
+        summary: {
+          productName: product.name,
+          current: {
+            name: full?.name,
+            unit: full?.unit,
+            sellingPrice: full ? Number(full.sellingPrice) : product.sellingPrice,
+            purchasePrice: full?.costStatus === 'unknown' ? null : full ? Number(full.purchasePrice) : null,
+            costStatus: full?.costStatus,
+            minStockLevel: full ? Number(full.minStockLevel) : undefined,
+          },
+          changes,
+        },
+        message:
+          'Product update draft prepared. Nothing has been changed yet. Ask the user to confirm before saving.',
+      };
+    }
+    case 'create_stock_status_draft': {
+      const { product } = await resolveProductRef(businessId, args);
+      if (args.stockStatus === 'known' && args.quantity === undefined) {
+        throw new NeedsClarification({
+          needsClarification: true,
+          reason: 'quantity_required',
+          message: 'To confirm the stock count I need the actual quantity on hand.',
+        });
+      }
+      const draftPayload = {
+        productId: product.id,
+        productName: product.name,
+        stockStatus: args.stockStatus,
+        quantity: args.quantity,
+        reason: args.reason,
+        note: args.note,
+      };
+      const draft = await persistDraft(ctx, 'stock_status', draftPayload);
+      return {
+        draftId: draft.id,
+        kind: 'stock_status',
+        status: 'pending_confirmation',
+        summary: {
+          productName: product.name,
+          previousStockStatus: product.stockStatus,
+          previousQuantity: product.stockStatus === 'known' || product.stockStatus === 'out_of_stock' ? product.quantityOnHand : null,
+          newStockStatus: args.stockStatus,
+          newQuantity: args.stockStatus === 'known' ? args.quantity : args.stockStatus === 'out_of_stock' ? 0 : null,
+        },
+        message:
+          'Stock status draft prepared. It has NOT been saved. Ask the user to confirm before applying it.',
+      };
+    }
+    case 'create_cost_correction_draft': {
+      const { product } = await resolveProductRef(businessId, args);
+      const unknownSales = await prisma.saleItem.count({
+        where: { productId: product.id, costStatus: 'unknown', sale: { businessId, deletedAt: null } },
+      });
+      const draftPayload = {
+        productId: product.id,
+        productName: product.name,
+        unitCost: args.unitCost,
+        costStatus: args.costStatus ?? 'confirmed',
+        purchaseItemId: args.purchaseItemId,
+        effectiveDate: args.effectiveDate,
+        note: args.note,
+        recalculateSales: args.recalculateSales ?? false,
+      };
+      const draft = await persistDraft(ctx, 'cost_correction', draftPayload);
+      return {
+        draftId: draft.id,
+        kind: 'cost_correction',
+        status: 'pending_confirmation',
+        summary: {
+          productName: product.name,
+          currentCost: product.costStatus === 'unknown' ? null : product.weightedAvgCost,
+          newCost: args.unitCost,
+          newCostStatus: args.costStatus ?? 'confirmed',
+          affectedUnknownCostSaleLines: unknownSales,
+          recalculateSales: args.recalculateSales ?? false,
+        },
+        message:
+          'Cost correction draft prepared. Historical financial figures have NOT been changed yet. Ask the user to confirm.',
       };
     }
     case 'create_customer': {

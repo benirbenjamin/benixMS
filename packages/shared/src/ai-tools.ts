@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PAYMENT_METHODS, EXPENSE_CATEGORIES } from './constants.js';
+import { PAYMENT_METHODS, EXPENSE_CATEGORIES, STOCK_STATUSES, COST_STATUSES } from './constants.js';
 
 export const PERIODS = [
   'today',
@@ -71,6 +71,16 @@ export const aiToolSchemas = {
   }),
   get_business_report: period,
   get_subscription_status: z.object({}),
+  get_product_cost_history: z.object({
+    productId: z.string().optional(),
+    productName: z.string().optional(),
+  }),
+  get_product_profit: z.object({
+    productId: z.string().optional(),
+    productName: z.string().optional(),
+    ...period.shape,
+  }),
+  get_incomplete_records: z.object({}),
 
   // Draft-producing tools (never commit — a confirmation endpoint commits):
   create_sale_draft: z.object({
@@ -100,6 +110,7 @@ export const aiToolSchemas = {
           quantity: z.number().positive(),
           unit: z.string().optional(),
           unitCost: z.number().nonnegative(),
+          costStatus: z.enum(COST_STATUSES).optional(),
           discount: z.number().nonnegative().optional(),
         }),
       )
@@ -109,7 +120,43 @@ export const aiToolSchemas = {
     paymentMethod: paymentMethod.optional(),
     amountPaid: z.number().nonnegative().optional(),
     extraCosts: z.number().nonnegative().optional(),
+    purchaseDate: z.string().optional(),
     note: z.string().optional(),
+  }),
+  create_stock_status_draft: z.object({
+    productId: z.string().optional(),
+    productName: z.string().optional(),
+    stockStatus: z.enum(STOCK_STATUSES),
+    quantity: z.number().nonnegative().optional(),
+    reason: z.string().optional(),
+    note: z.string().optional(),
+  }),
+  create_cost_correction_draft: z.object({
+    productId: z.string().optional(),
+    productName: z.string().optional(),
+    unitCost: z.number().nonnegative(),
+    costStatus: z.enum(COST_STATUSES).default('confirmed'),
+    purchaseItemId: z.string().optional(),
+    effectiveDate: z.string().optional(),
+    note: z.string().optional(),
+    recalculateSales: z.boolean().optional(),
+  }),
+  update_product_draft: z.object({
+    productId: z.string().optional(),
+    productName: z.string().optional(),
+    name: z.string().min(1).optional(),
+    unit: z.string().optional(),
+    sellingPrice: z.number().nonnegative().optional(),
+    purchasePrice: z.number().nonnegative().optional(),
+    costStatus: z.enum(COST_STATUSES).optional(),
+    minStockLevel: z.number().nonnegative().optional(),
+    categoryName: z.string().optional(),
+    brandName: z.string().optional(),
+    description: z.string().optional(),
+    sku: z.string().optional(),
+    barcode: z.string().optional(),
+    aliases: z.array(z.string()).optional(),
+    reason: z.string().optional(),
   }),
   create_payment_draft: z.object({
     counterpartyType: z.enum(['customer', 'supplier']),
@@ -127,13 +174,16 @@ export const aiToolSchemas = {
     date: z.string().optional(),
   }),
 
-  // Direct create tools (catalog additions; permission-checked, additive, reversible):
+  // Catalog changes (also draft-only; committed after user confirmation):
   create_product: z.object({
     name: z.string().min(1),
     unit: z.string().optional(),
-    purchasePrice: z.number().nonnegative(),
+    purchasePrice: z.number().nonnegative().optional(),
+    costStatus: z.enum(COST_STATUSES).optional(),
     sellingPrice: z.number().nonnegative(),
     minStockLevel: z.number().nonnegative().optional(),
+    quantityOnHand: z.number().nonnegative().optional(),
+    stockStatus: z.enum(STOCK_STATUSES).optional(),
     categoryName: z.string().optional(),
     sku: z.string().optional(),
     barcode: z.string().optional(),
@@ -171,6 +221,12 @@ export const aiToolDescriptions: Record<AiToolName, string> = {
   list_invoices: 'Find invoices by customer or payment status.',
   get_business_report: 'Generate a business performance report for a period from real records.',
   get_subscription_status: 'Get the current subscription status, plan and remaining days.',
+  get_product_cost_history:
+    'Get purchase price history and analytics for a product: previous/latest/highest/lowest/average purchase cost, supplier price differences, total spent and margin impact. Never invents missing costs.',
+  get_product_profit:
+    'Get product-level profit analytics for a period, separating confirmed profit, estimated profit and sales with unknown cost basis.',
+  get_incomplete_records:
+    'List products with unknown stock or unknown/estimated cost and sales whose cost is unknown and need attention.',
   create_sale_draft:
     'Prepare a sale for user confirmation. NEVER commits the sale. Provide products (id or name), quantities, unit price if known, customer, payment method and amount paid. Returns a draft with totals and a confirm step.',
   create_purchase_draft:
@@ -178,13 +234,28 @@ export const aiToolDescriptions: Record<AiToolName, string> = {
   create_payment_draft:
     'Prepare a customer or supplier payment for user confirmation. NEVER commits the payment.',
   create_expense_draft: 'Prepare an operating expense for user confirmation. NEVER commits the expense.',
-  create_product: 'Add a product to the catalog after checking permissions.',
+  create_stock_status_draft:
+    'Prepare a stock status change (not_counted, partially_counted, known with confirmed quantity, out_of_stock) for user confirmation. NEVER commits the change.',
+  create_cost_correction_draft:
+    'Prepare a historical purchase cost correction for user confirmation. Can optionally recalculate affected sales with unknown costs. NEVER commits the correction.',
+  update_product_draft:
+    'Prepare a product change (selling price, purchase cost, name, unit, category, brand, min stock, aliases, barcode, etc.) for user confirmation. NEVER commits the change — the user must confirm first.',
+  create_product:
+    'Prepare a new product for user confirmation. NEVER commits the product until the user confirms. Never assume unknown purchase cost is zero or unknown stock is zero.',
   create_customer: 'Register a new customer.',
   create_supplier: 'Register a new supplier.',
 };
 
 // ── Draft shapes returned to the client for the confirmation UI ──────────
-export type DraftKind = 'sale' | 'purchase' | 'payment' | 'expense';
+export type DraftKind =
+  | 'sale'
+  | 'purchase'
+  | 'payment'
+  | 'expense'
+  | 'stock_status'
+  | 'cost_correction'
+  | 'product_create'
+  | 'product_update';
 
 export interface DraftLine {
   productId?: string;
@@ -256,4 +327,47 @@ export interface ExpenseDraft extends BaseDraft {
   date: string;
 }
 
-export type AnyDraft = SaleDraft | PurchaseDraft | PaymentDraft | ExpenseDraft;
+export interface StockStatusDraft extends BaseDraft {
+  kind: 'stock_status';
+  productId: string;
+  productName: string;
+  stockStatus: (typeof STOCK_STATUSES)[number];
+  quantity?: number;
+  reason?: string;
+  note?: string;
+}
+
+export interface CostCorrectionDraft extends BaseDraft {
+  kind: 'cost_correction';
+  productId: string;
+  productName: string;
+  unitCost: number;
+  costStatus: (typeof COST_STATUSES)[number];
+  purchaseItemId?: string;
+  effectiveDate?: string;
+  note?: string;
+  recalculateSales?: boolean;
+}
+
+export interface ProductCreateDraft extends BaseDraft {
+  kind: 'product_create';
+  product: Record<string, unknown>;
+}
+
+export interface ProductUpdateDraft extends BaseDraft {
+  kind: 'product_update';
+  productId: string;
+  productName: string;
+  changes: Record<string, unknown>;
+  reason?: string;
+}
+
+export type AnyDraft =
+  | SaleDraft
+  | PurchaseDraft
+  | PaymentDraft
+  | ExpenseDraft
+  | StockStatusDraft
+  | CostCorrectionDraft
+  | ProductCreateDraft
+  | ProductUpdateDraft;

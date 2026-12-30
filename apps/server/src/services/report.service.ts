@@ -12,6 +12,16 @@ export interface SalesSummary {
   revenue: number;
   cogs: number;
   grossProfit: number;
+  confirmedRevenue: number;
+  estimatedRevenue: number;
+  unknownCostRevenue: number;
+  confirmedCogs: number;
+  estimatedCogs: number;
+  confirmedGrossProfit: number;
+  estimatedGrossProfit: number;
+  profitCompleteness: 'complete' | 'estimated' | 'incomplete';
+  unknownCostSalesCount: number;
+  estimatedCostSalesCount: number;
   returnsTotal: number;
   itemsSold: number;
   paymentBreakdown: { method: string; amount: number }[];
@@ -25,7 +35,16 @@ export async function getSalesSummary(
   const where = { businessId, deletedAt: null, createdAt: { gte: range.from, lte: range.to } };
   const agg = await client.sale.aggregate({
     where,
-    _sum: { total: true, cogs: true, grossProfit: true },
+    _sum: {
+      total: true,
+      confirmedRevenue: true,
+      estimatedRevenue: true,
+      unknownCostRevenue: true,
+      confirmedCogs: true,
+      estimatedCogs: true,
+      confirmedGrossProfit: true,
+      estimatedGrossProfit: true,
+    },
     _count: { _all: true },
   });
   const returns = await client.saleReturn.findMany({
@@ -33,9 +52,28 @@ export async function getSalesSummary(
     include: { items: true },
   });
   const returnsTotal = roundMoney(returns.reduce((a, r) => a + num(r.totalRefund), 0));
-  const cogsReversed = roundMoney(
-    returns.reduce((a, r) => a + r.items.reduce((b, it) => b + num(it.cogsReversed), 0), 0),
-  );
+  const returnByStatus = (status: string) =>
+    roundMoney(
+      returns.reduce(
+        (a, r) =>
+          a +
+          r.items
+            .filter((it) => (it.costStatus ?? 'confirmed') === status)
+            .reduce((b, it) => b + num(it.unitRefund) * num(it.quantity), 0),
+        0,
+      ),
+    );
+  const returnCogsByStatus = (status: string) =>
+    roundMoney(
+      returns.reduce(
+        (a, r) =>
+          a +
+          r.items
+            .filter((it) => (it.costStatus ?? 'confirmed') === status)
+            .reduce((b, it) => b + num(it.cogsReversed), 0),
+        0,
+      ),
+    );
   const items = await client.saleItem.aggregate({
     where: { sale: where },
     _sum: { quantity: true },
@@ -45,14 +83,36 @@ export async function getSalesSummary(
     where: { businessId, direction: 'IN', date: { gte: range.from, lte: range.to } },
     _sum: { amount: true },
   });
+  const [unknownCostSalesCount, estimatedCostSalesCount] = await Promise.all([
+    client.sale.count({ where: { ...where, costStatus: 'unknown' } }),
+    client.sale.count({ where: { ...where, costStatus: 'estimated' } }),
+  ]);
 
   const revenue = roundMoney(num(agg._sum.total) - returnsTotal);
-  const cogs = roundMoney(num(agg._sum.cogs) - cogsReversed);
+  const confirmedRevenue = roundMoney(num(agg._sum.confirmedRevenue) - returnByStatus('confirmed'));
+  const estimatedRevenue = roundMoney(num(agg._sum.estimatedRevenue) - returnByStatus('estimated'));
+  const unknownCostRevenue = roundMoney(num(agg._sum.unknownCostRevenue) - returnByStatus('unknown'));
+  const confirmedCogs = roundMoney(num(agg._sum.confirmedCogs) - returnCogsByStatus('confirmed'));
+  const estimatedCogs = roundMoney(num(agg._sum.estimatedCogs) - returnCogsByStatus('estimated'));
+  const confirmedGrossProfit = roundMoney(confirmedRevenue - confirmedCogs);
+  const estimatedGrossProfit = roundMoney(estimatedRevenue - estimatedCogs);
+  const profitCompleteness =
+    unknownCostRevenue > 0 ? 'incomplete' : estimatedRevenue > 0 ? 'estimated' : 'complete';
   return {
     salesCount: agg._count._all,
     revenue,
-    cogs,
-    grossProfit: roundMoney(revenue - cogs),
+    cogs: confirmedCogs,
+    grossProfit: confirmedGrossProfit,
+    confirmedRevenue,
+    estimatedRevenue,
+    unknownCostRevenue,
+    confirmedCogs,
+    estimatedCogs,
+    confirmedGrossProfit,
+    estimatedGrossProfit,
+    profitCompleteness,
+    unknownCostSalesCount,
+    estimatedCostSalesCount,
     returnsTotal,
     itemsSold: roundMoney(num(items._sum.quantity)),
     paymentBreakdown: paymentGroups
@@ -100,9 +160,47 @@ export async function getDebtsTotals(businessId: string, client: DbClient = pris
 export async function getInventoryValuation(businessId: string, client: DbClient = prisma) {
   const products = await client.product.findMany({
     where: { businessId, deletedAt: null },
-    select: { quantityOnHand: true, weightedAvgCost: true },
+    select: { quantityOnHand: true, weightedAvgCost: true, stockStatus: true, costStatus: true },
   });
-  return roundMoney(products.reduce((a, p) => a + num(p.quantityOnHand) * num(p.weightedAvgCost), 0));
+  return roundMoney(
+    products.reduce((a, p) => {
+      const stockKnown = p.stockStatus === 'known' || p.stockStatus === 'out_of_stock';
+      const costKnown = p.costStatus === 'confirmed' || p.costStatus === 'estimated';
+      if (!stockKnown || !costKnown) return a;
+      return a + num(p.quantityOnHand) * num(p.weightedAvgCost);
+    }, 0),
+  );
+}
+
+export async function getInventoryIncompleteCount(businessId: string, client: DbClient = prisma) {
+  const products = await client.product.findMany({
+    where: { businessId, deletedAt: null },
+    select: { stockStatus: true, costStatus: true },
+  });
+  return {
+    unknownStockCount: products.filter((p) => p.stockStatus !== 'known' && p.stockStatus !== 'out_of_stock').length,
+    unknownCostCount: products.filter((p) => p.costStatus === 'unknown').length,
+    estimatedCostCount: products.filter((p) => p.costStatus === 'estimated').length,
+  };
+}
+
+export interface ProductSalesRow {
+  productId: string;
+  name: string;
+  unit: string;
+  quantity: number;
+  revenue: number;
+  cogs: number;
+  profit: number;
+  confirmedRevenue: number;
+  estimatedRevenue: number;
+  unknownCostRevenue: number;
+  confirmedCogs: number;
+  estimatedCogs: number;
+  confirmedGrossProfit: number;
+  estimatedGrossProfit: number;
+  unknownCostSales: number;
+  costStatus: 'confirmed' | 'estimated' | 'unknown';
 }
 
 export async function getProductSales(businessId: string, range: PeriodRange, client: DbClient = prisma) {
@@ -115,13 +213,11 @@ export async function getProductSales(businessId: string, range: PeriodRange, cl
       quantity: true,
       lineTotal: true,
       cogs: true,
+      costStatus: true,
       product: { select: { id: true, name: true, unit: true } },
     },
   });
-  const map = new Map<
-    string,
-    { productId: string; name: string; unit: string; quantity: number; revenue: number; cogs: number; profit: number }
-  >();
+  const map = new Map<string, ProductSalesRow>();
   for (const it of items) {
     const cur = map.get(it.productId) ?? {
       productId: it.productId,
@@ -131,11 +227,36 @@ export async function getProductSales(businessId: string, range: PeriodRange, cl
       revenue: 0,
       cogs: 0,
       profit: 0,
+      confirmedRevenue: 0,
+      estimatedRevenue: 0,
+      unknownCostRevenue: 0,
+      confirmedCogs: 0,
+      estimatedCogs: 0,
+      confirmedGrossProfit: 0,
+      estimatedGrossProfit: 0,
+      unknownCostSales: 0,
+      costStatus: 'confirmed',
     };
+    const status = it.costStatus === 'unknown' ? 'unknown' : it.costStatus === 'estimated' ? 'estimated' : 'confirmed';
+    const revenue = num(it.lineTotal);
     cur.quantity = roundMoney(cur.quantity + num(it.quantity));
-    cur.revenue = roundMoney(cur.revenue + num(it.lineTotal));
-    cur.cogs = roundMoney(cur.cogs + num(it.cogs));
-    cur.profit = roundMoney(cur.revenue - cur.cogs);
+    cur.revenue = roundMoney(cur.revenue + revenue);
+    if (status === 'unknown') {
+      cur.unknownCostRevenue = roundMoney(cur.unknownCostRevenue + revenue);
+      cur.unknownCostSales++;
+      cur.costStatus = 'unknown';
+    } else if (status === 'estimated') {
+      cur.estimatedRevenue = roundMoney(cur.estimatedRevenue + revenue);
+      cur.estimatedCogs = roundMoney(cur.estimatedCogs + num(it.cogs));
+      if (cur.costStatus !== 'unknown') cur.costStatus = 'estimated';
+    } else {
+      cur.confirmedRevenue = roundMoney(cur.confirmedRevenue + revenue);
+      cur.confirmedCogs = roundMoney(cur.confirmedCogs + num(it.cogs));
+    }
+    cur.confirmedGrossProfit = roundMoney(cur.confirmedRevenue - cur.confirmedCogs);
+    cur.estimatedGrossProfit = roundMoney(cur.estimatedRevenue - cur.estimatedCogs);
+    cur.cogs = roundMoney(cur.confirmedCogs + cur.estimatedCogs);
+    cur.profit = roundMoney(cur.confirmedGrossProfit);
     map.set(it.productId, cur);
   }
   return map;
@@ -152,14 +273,18 @@ export async function getLowStockProducts(businessId: string, client: DbClient =
     orderBy: { quantityOnHand: 'asc' },
   });
   return products
-    .filter((p) => num(p.quantityOnHand) <= num(p.minStockLevel))
+    .filter((p) => {
+      if (p.stockStatus !== 'known' && p.stockStatus !== 'out_of_stock') return false;
+      return num(p.quantityOnHand) <= num(p.minStockLevel);
+    })
     .map((p) => ({
       id: p.id,
       name: p.name,
       quantityOnHand: num(p.quantityOnHand),
       minStockLevel: num(p.minStockLevel),
       unit: p.unit,
-      stockLevel: num(p.quantityOnHand) <= 0 ? 'out' : 'low',
+      stockStatus: p.stockStatus,
+      stockLevel: p.stockStatus === 'out_of_stock' || num(p.quantityOnHand) <= 0 ? 'out' : 'low',
     }));
 }
 
@@ -302,10 +427,22 @@ export async function getSlowMovingProducts(businessId: string, days = 30, clien
 export interface PeriodReport {
   period: { from: Date; to: Date };
   revenue: number;
+  confirmedRevenue: number;
+  estimatedRevenue: number;
+  unknownCostRevenue: number;
   cogs: number;
+  confirmedCogs: number;
+  estimatedCogs: number;
   grossProfit: number;
+  confirmedGrossProfit: number;
+  estimatedGrossProfit: number;
+  profitCompleteness: 'complete' | 'estimated' | 'incomplete';
+  unknownCostSalesCount: number;
+  estimatedCostSalesCount: number;
   expenses: number;
   netProfit: number;
+  confirmedNetProfit: number;
+  estimatedNetProfit: number;
   netProfitNote: string;
   salesCount: number;
   purchases: { total: number; count: number };
@@ -318,7 +455,7 @@ export interface PeriodReport {
   paymentBreakdown: { method: string; amount: number }[];
   bestSelling: Awaited<ReturnType<typeof getBestSelling>>;
   slowMoving: Awaited<ReturnType<typeof getSlowMovingProducts>>;
-  previous?: { revenue: number; grossProfit: number; netProfit: number; expenses: number };
+  previous?: { revenue: number; grossProfit: number; estimatedGrossProfit?: number; netProfit: number; expenses: number };
 }
 
 export async function getPeriodReport(
@@ -338,7 +475,9 @@ export async function getPeriodReport(
     getInventoryValuation(businessId),
     getBestSelling(businessId, range, 10),
   ]);
-  const netProfit = roundMoney(sales.grossProfit - expenses);
+  const confirmedNetProfit = roundMoney(sales.confirmedGrossProfit - expenses);
+  const estimatedNetProfit = roundMoney(sales.estimatedGrossProfit - expenses);
+  const netProfit = confirmedNetProfit;
 
   let previous: PeriodReport['previous'];
   if (opts.compare !== false && period !== 'custom') {
@@ -349,8 +488,9 @@ export async function getPeriodReport(
     ]);
     previous = {
       revenue: pSales.revenue,
-      grossProfit: pSales.grossProfit,
-      netProfit: roundMoney(pSales.grossProfit - pExp),
+      grossProfit: pSales.confirmedGrossProfit,
+      estimatedGrossProfit: pSales.estimatedGrossProfit,
+      netProfit: roundMoney(pSales.confirmedGrossProfit - pExp),
       expenses: pExp,
     };
   }
@@ -358,11 +498,26 @@ export async function getPeriodReport(
   return {
     period: range,
     revenue: sales.revenue,
-    cogs: sales.cogs,
-    grossProfit: sales.grossProfit,
+    confirmedRevenue: sales.confirmedRevenue,
+    estimatedRevenue: sales.estimatedRevenue,
+    unknownCostRevenue: sales.unknownCostRevenue,
+    cogs: sales.confirmedCogs,
+    confirmedCogs: sales.confirmedCogs,
+    estimatedCogs: sales.estimatedCogs,
+    grossProfit: sales.confirmedGrossProfit,
+    confirmedGrossProfit: sales.confirmedGrossProfit,
+    estimatedGrossProfit: sales.estimatedGrossProfit,
+    profitCompleteness: sales.profitCompleteness,
+    unknownCostSalesCount: sales.unknownCostSalesCount,
+    estimatedCostSalesCount: sales.estimatedCostSalesCount,
     expenses,
     netProfit,
-    netProfitNote: 'Net profit = gross profit (revenue - COGS) - operating expenses. Excludes owner withdrawals and taxes not recorded as expenses.',
+    confirmedNetProfit,
+    estimatedNetProfit,
+    netProfitNote:
+      sales.profitCompleteness === 'complete'
+        ? 'Confirmed net profit = confirmed gross profit - operating expenses.'
+        : 'Profit is incomplete because some sales have unknown or estimated purchase costs. Confirmed net profit only includes sales with confirmed costs; estimated profit is shown separately.',
     salesCount: sales.salesCount,
     purchases,
     cashReceived,
@@ -383,10 +538,22 @@ export async function getProfitSummary(businessId: string, period: string, fromS
   return {
     period: report.period,
     revenue: report.revenue,
-    cogs: report.cogs,
-    grossProfit: report.grossProfit,
+    confirmedRevenue: report.confirmedRevenue,
+    estimatedRevenue: report.estimatedRevenue,
+    unknownCostRevenue: report.unknownCostRevenue,
+    cogs: report.confirmedCogs,
+    confirmedCogs: report.confirmedCogs,
+    estimatedCogs: report.estimatedCogs,
+    grossProfit: report.confirmedGrossProfit,
+    confirmedGrossProfit: report.confirmedGrossProfit,
+    estimatedGrossProfit: report.estimatedGrossProfit,
+    profitCompleteness: report.profitCompleteness,
     expenses: report.expenses,
-    netProfit: report.netProfit,
+    netProfit: report.confirmedNetProfit,
+    confirmedNetProfit: report.confirmedNetProfit,
+    estimatedNetProfit: report.estimatedNetProfit,
+    unknownCostSalesCount: report.unknownCostSalesCount,
+    estimatedCostSalesCount: report.estimatedCostSalesCount,
     note: report.netProfitNote,
   };
 }
@@ -395,7 +562,7 @@ export async function getDashboard(businessId: string) {
   const todayRange = resolvePeriod('today');
   const monthRange = resolvePeriod('this_month');
   const prevMonthRange = resolvePeriod('last_month');
-  const [todaySales, todayExpenses, todayPurchases, monthSales, monthExpenses, prevMonthSales, prevMonthExpenses, todayCash, debts, inventoryValue, topProducts, lowStock, monthPurchases] =
+  const [todaySales, todayExpenses, todayPurchases, monthSales, monthExpenses, prevMonthSales, prevMonthExpenses, todayCash, debts, inventoryValue, topProducts, lowStock, monthPurchases, incomplete] =
     await Promise.all([
       getSalesSummary(businessId, todayRange),
       getExpensesTotal(businessId, todayRange),
@@ -410,33 +577,60 @@ export async function getDashboard(businessId: string) {
       getBestSelling(businessId, monthRange, 5),
       getLowStockProducts(businessId),
       getPurchasesTotal(businessId, monthRange),
+      getInventoryIncompleteCount(businessId),
     ]);
+  const todayNet = roundMoney(todaySales.confirmedGrossProfit - todayExpenses);
+  const monthNet = roundMoney(monthSales.confirmedGrossProfit - monthExpenses);
 
   return {
     today: {
       sales: todaySales.revenue,
       salesCount: todaySales.salesCount,
       purchases: todayPurchases.total,
-      grossProfit: todaySales.grossProfit,
+      cogs: todaySales.confirmedCogs,
+      confirmedCogs: todaySales.confirmedCogs,
+      estimatedCogs: todaySales.estimatedCogs,
+      grossProfit: todaySales.confirmedGrossProfit,
+      confirmedGrossProfit: todaySales.confirmedGrossProfit,
+      estimatedGrossProfit: todaySales.estimatedGrossProfit,
+      unknownCostRevenue: todaySales.unknownCostRevenue,
+      profitCompleteness: todaySales.profitCompleteness,
+      unknownCostSalesCount: todaySales.unknownCostSalesCount,
       expenses: todayExpenses,
-      netProfit: roundMoney(todaySales.grossProfit - todayExpenses),
+      netProfit: todayNet,
+      confirmedNetProfit: todayNet,
+      estimatedNetProfit: roundMoney(todaySales.estimatedGrossProfit - todayExpenses),
       moneyReceived: todayCash,
     },
     month: {
       revenue: monthSales.revenue,
-      grossProfit: monthSales.grossProfit,
+      confirmedRevenue: monthSales.confirmedRevenue,
+      estimatedRevenue: monthSales.estimatedRevenue,
+      unknownCostRevenue: monthSales.unknownCostRevenue,
+      cogs: monthSales.confirmedCogs,
+      confirmedCogs: monthSales.confirmedCogs,
+      estimatedCogs: monthSales.estimatedCogs,
+      grossProfit: monthSales.confirmedGrossProfit,
+      confirmedGrossProfit: monthSales.confirmedGrossProfit,
+      estimatedGrossProfit: monthSales.estimatedGrossProfit,
+      profitCompleteness: monthSales.profitCompleteness,
+      unknownCostSalesCount: monthSales.unknownCostSalesCount,
       expenses: monthExpenses,
-      netProfit: roundMoney(monthSales.grossProfit - monthExpenses),
+      netProfit: monthNet,
+      confirmedNetProfit: monthNet,
+      estimatedNetProfit: roundMoney(monthSales.estimatedGrossProfit - monthExpenses),
       purchases: monthPurchases.total,
       previousMonth: {
         revenue: prevMonthSales.revenue,
-        grossProfit: prevMonthSales.grossProfit,
+        grossProfit: prevMonthSales.confirmedGrossProfit,
+        estimatedGrossProfit: prevMonthSales.estimatedGrossProfit,
         expenses: prevMonthExpenses,
-        netProfit: roundMoney(prevMonthSales.grossProfit - prevMonthExpenses),
+        netProfit: roundMoney(prevMonthSales.confirmedGrossProfit - prevMonthExpenses),
       },
     },
     debts,
     inventoryValue,
+    inventoryIncomplete: incomplete,
     topProducts,
     lowStock,
     paymentBreakdown: monthSales.paymentBreakdown,

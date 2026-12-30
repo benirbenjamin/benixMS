@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -14,13 +15,15 @@ const MONTH_OPTIONS = [
 ];
 
 export function SubscriptionPage() {
-  const { businessId } = useAuth();
+  const { businessId, business } = useAuth();
   const { t } = useI18n();
   const qc = useQueryClient();
+  const [params] = useSearchParams();
   const [months, setMonths] = useState(1);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [reference, setReference] = useState('');
+  const [checkoutUrl, setCheckoutUrl] = useState('');
 
   const { data: sub, isLoading } = useQuery({
     queryKey: ['subscription', businessId],
@@ -37,12 +40,52 @@ export function SubscriptionPage() {
     onSuccess: (res: any) => {
       setError('');
       setReference(res.reference ?? '');
-      setInfo('Payment initiated. Complete the payment and then verify it.');
+      setCheckoutUrl(res.checkoutUrl ?? '');
+      setInfo('Payment initiated. Complete the payment on BenixPay and it will be confirmed automatically.');
       if (res.checkoutUrl) window.open(res.checkoutUrl, '_blank');
       void qc.invalidateQueries({ queryKey: ['subscription'] });
     },
     onError: (e) => setError(apiErrorMessage(e)),
   });
+
+  useEffect(() => {
+    const ref = params.get('reference');
+    if (!ref || !businessId) return;
+    setReference(ref);
+    setInfo('Checking payment status with BenixPay...');
+    let cancelled = false;
+    let done = false;
+    async function check() {
+      try {
+        const payment: any = await api.verifySubscriptionPayment(businessId!, ref!);
+        if (cancelled) return;
+        if (payment.status === 'PAID') {
+          done = true;
+          setInfo('Payment successful! Your subscription has been activated.');
+          void qc.invalidateQueries({ queryKey: ['subscription'] });
+        } else if (payment.status === 'FAILED') {
+          done = true;
+          setInfo('Payment failed or was cancelled. You can try again.');
+        } else {
+          setInfo('Payment pending. Waiting for BenixPay confirmation...');
+        }
+      } catch {
+        // Keep waiting; webhook settlement may still be in flight.
+      }
+    }
+    void check();
+    const timer = setInterval(() => {
+      if (done) {
+        clearInterval(timer);
+        return;
+      }
+      void check();
+    }, 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [businessId, params, qc]);
 
   async function verifyPayment() {
     if (!reference) return;
@@ -84,12 +127,28 @@ export function SubscriptionPage() {
           </p>
         </div>
         <p className="mt-2 text-sm text-slate-500">{access.message}</p>
+        {sub.subscription?.customMonthlyPrice != null && (
+          <p className="mt-2 rounded-lg bg-brand-50 px-3 py-2 text-xs text-brand-800 dark:bg-brand-900/30 dark:text-brand-200">
+            Your negotiated price for {sub.plan?.name}: <strong>{formatMoney(Number(sub.subscription.customMonthlyPrice), business?.currency ?? 'RWF')} / month</strong>
+            {sub.subscription.customPriceNote ? ` — ${sub.subscription.customPriceNote}` : ''}
+          </p>
+        )}
       </Card>
 
       {error && <div className="mb-3"><ErrorText>{error}</ErrorText></div>}
       {info && (
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg bg-slate-100 px-3 py-2 text-sm dark:bg-slate-800">
           <span>{info}</span>
+          {checkoutUrl && (
+            <a
+              href={checkoutUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-semibold text-brand-600 hover:underline"
+            >
+              Open BenixPay checkout
+            </a>
+          )}
           {reference && (
             <>
               <span className="text-xs text-slate-400">Ref: {reference}</span>
@@ -118,7 +177,12 @@ export function SubscriptionPage() {
 
       <div className="grid gap-4 md:grid-cols-3">
         {plans.map((plan: any) => {
+          const customForThisPlan =
+            sub.subscription && sub.subscription.planId === plan.id && sub.subscription.customMonthlyPrice != null
+              ? Number(sub.subscription.customMonthlyPrice)
+              : null;
           const price = (() => {
+            if (customForThisPlan !== null) return customForThisPlan * months;
             if (months === 3 && plan.quarterlyPrice != null) return Number(plan.quarterlyPrice);
             if (months === 6 && plan.semiAnnualPrice != null) return Number(plan.semiAnnualPrice);
             if (months === 12 && plan.yearlyPrice != null) return Number(plan.yearlyPrice);
@@ -132,6 +196,11 @@ export function SubscriptionPage() {
               <p className="mb-3 text-xl font-bold text-brand-600 dark:text-brand-400">
                 {formatMoney(price, 'RWF')}
               </p>
+              {customForThisPlan !== null && (
+                <p className="mb-2 text-xs text-brand-600 dark:text-brand-400">
+                  Negotiated price: {formatMoney(customForThisPlan, 'RWF')} / month
+                </p>
+              )}
               <ul className="mb-4 flex-1 space-y-1 text-xs text-slate-500">
                 <li>Products: {limits.maxProducts ?? 'Unlimited'}</li>
                 <li>Employees: {limits.maxEmployees ?? 'Unlimited'}</li>

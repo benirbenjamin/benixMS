@@ -26,6 +26,8 @@ const SUGGESTIONS: Record<string, string[]> = {
     'Which products should I restock?',
     'Who owes me money?',
     'What were my best selling products this month?',
+    'Change the selling price of Rice to 5,500',
+    'Which products have unknown purchase costs?',
     'I sold 2 Rice ABC for 5,000',
   ],
   rw: [
@@ -64,6 +66,10 @@ function DraftCard({
     purchase: 'Purchase',
     payment: 'Payment',
     expense: 'Expense',
+    stock_status: 'Stock status change',
+    cost_correction: 'Cost correction',
+    product_create: 'New product',
+    product_update: 'Product change',
   };
   const done = state?.status === 'confirmed' || state?.status === 'cancelled';
   return (
@@ -101,9 +107,52 @@ function DraftCard({
         {typeof d.estimatedGrossProfit === 'number' && (
           <p>Estimated gross profit: {d.estimatedGrossProfit.toLocaleString()}</p>
         )}
+        {d.profitCompleteness && d.profitCompleteness !== 'complete' && (
+          <p className="text-amber-600">
+            Profit is {d.profitCompleteness === 'estimated' ? 'estimated, not confirmed' : 'incomplete — purchase cost unknown'}
+          </p>
+        )}
+        {Array.isArray(d.warnings) && d.warnings.length > 0 && (
+          <ul className="mt-1 list-disc pl-4 text-amber-600">
+            {d.warnings.map((w: string, i: number) => (
+              <li key={i}>{w}</li>
+            ))}
+          </ul>
+        )}
         {typeof d.amount === 'number' && <p>Amount: <strong>{d.amount.toLocaleString()}</strong></p>}
         {d.description && <p>Description: {d.description}</p>}
         {d.paymentMethod && <p>Payment: {d.paymentMethod}</p>}
+        {d.kind === 'stock_status' && (
+          <>
+            <p>Product: <strong>{d.productName}</strong></p>
+            <p>New stock status: <strong>{d.stockStatus}</strong>{typeof d.quantity === 'number' ? ` — ${d.quantity}` : ''}</p>
+          </>
+        )}
+        {d.kind === 'cost_correction' && (
+          <>
+            <p>Product: <strong>{d.productName}</strong></p>
+            <p>Unit cost: <strong>{Number(d.unitCost).toLocaleString()}</strong> ({d.costStatus})</p>
+            {d.recalculateSales && <p>Affected unknown-cost sales will be recalculated.</p>}
+          </>
+        )}
+        {d.kind === 'product_create' && d.product && (
+          <>
+            <p>New product: <strong>{d.product.name}</strong></p>
+            <p>Selling price: {Number(d.product.sellingPrice ?? 0).toLocaleString()} / {d.product.unit ?? 'pcs'}</p>
+            <p>Purchase cost: {d.product.purchasePrice != null ? `${Number(d.product.purchasePrice).toLocaleString()} (${d.product.costStatus ?? 'confirmed'})` : 'Unknown'}</p>
+          </>
+        )}
+        {d.kind === 'product_update' && (
+          <>
+            <p>Product: <strong>{d.productName}</strong></p>
+            {d.changes &&
+              Object.entries(d.changes as Record<string, unknown>).map(([key, value]) => (
+                <p key={key}>
+                  {key}: <strong>{Array.isArray(value) ? value.join(', ') : String(value)}</strong>
+                </p>
+              ))}
+          </>
+        )}
       </div>
 
       {state?.message && (
