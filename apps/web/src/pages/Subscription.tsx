@@ -6,6 +6,21 @@ import { useAuth } from '../lib/auth';
 import { apiErrorMessage, formatDate, formatMoney } from '../lib/format';
 import { useI18n } from '../lib/i18n';
 import { Badge, Button, Card, ErrorText, PageHeader, Spinner } from '../components/ui';
+import { useToast } from '../components/Toast';
+
+function paymentErrorDetail(err: unknown): { message: string; detail: string } {
+  const anyErr = (err ?? {}) as { status?: number; code?: string; message?: string; details?: unknown };
+  const message = apiErrorMessage(err);
+  const meta: string[] = [];
+  if (anyErr.status) meta.push(`HTTP ${anyErr.status}`);
+  if (anyErr.code) meta.push(anyErr.code);
+  const htmlHint =
+    anyErr.details && typeof anyErr.details === 'object' && (anyErr.details as { htmlResponse?: boolean }).htmlResponse
+      ? 'The server returned an HTML error page instead of JSON.'
+      : '';
+  const detail = [meta.join(' · '), htmlHint].filter(Boolean).join(' — ');
+  return { message, detail };
+}
 
 const MONTH_OPTIONS = [
   { months: 1, label: '1 month' },
@@ -17,6 +32,7 @@ const MONTH_OPTIONS = [
 export function SubscriptionPage() {
   const { businessId, business } = useAuth();
   const { t } = useI18n();
+  const toast = useToast();
   const qc = useQueryClient();
   const [params] = useSearchParams();
   const [months, setMonths] = useState(1);
@@ -49,11 +65,24 @@ export function SubscriptionPage() {
       setError('');
       setReference(res.reference ?? '');
       setCheckoutUrl(res.checkoutUrl ?? '');
-      setInfo('Payment initiated on Flutterwave. Complete the payment on the Flutterwave checkout page and it will be confirmed automatically.');
+      const amountText = res.quote
+        ? `${Number(res.quote.amount).toLocaleString()} ${res.quote.currency} (1 ${res.quote.baseCurrency} = ${Number(res.quote.rate).toFixed(4)} ${res.quote.currency}, live rate)`
+        : '';
+      setInfo(`Payment initiated on Flutterwave${amountText ? ` for ${amountText}` : ''}. Complete the payment on the Flutterwave checkout page and it will be confirmed automatically.`);
+      toast.showToast('Flutterwave checkout created', 'success', amountText || 'Redirecting to the checkout page…');
       if (res.checkoutUrl) window.open(res.checkoutUrl, '_blank');
       void qc.invalidateQueries({ queryKey: ['subscription'] });
     },
-    onError: (e) => setError(apiErrorMessage(e)),
+    onError: (e) => {
+      const { message, detail } = paymentErrorDetail(e);
+      setError(detail ? `${message} (${detail})` : message);
+      setInfo('');
+      toast.showToast('Payment could not be started', 'error', detail ? `${message} — ${detail}` : message);
+    },
+    onMutate: () => {
+      setError('');
+      setInfo('Contacting Flutterwave and converting the amount using the live exchange rate…');
+    },
   });
 
   useEffect(() => {
@@ -70,10 +99,12 @@ export function SubscriptionPage() {
         if (payment.status === 'PAID') {
           done = true;
           setInfo('Payment successful! Your subscription has been activated.');
+          toast.showToast('Payment confirmed — subscription activated', 'success');
           void qc.invalidateQueries({ queryKey: ['subscription'] });
         } else if (payment.status === 'FAILED') {
           done = true;
           setInfo('Payment failed or was cancelled. You can try again.');
+          toast.showToast('Payment failed', 'error', 'Flutterwave reported the payment as failed or cancelled.');
         } else {
           setInfo('Payment pending. Waiting for Flutterwave confirmation...');
         }
@@ -102,7 +133,9 @@ export function SubscriptionPage() {
       setInfo(`Payment status: ${payment.status}`);
       void qc.invalidateQueries({ queryKey: ['subscription'] });
     } catch (e) {
-      setError(apiErrorMessage(e));
+      const { message, detail } = paymentErrorDetail(e);
+      setError(detail ? `${message} (${detail})` : message);
+      toast.showToast('Could not verify payment', 'error', detail ? `${message} — ${detail}` : message);
     }
   }
 

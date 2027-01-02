@@ -131,9 +131,21 @@ export class BenixClient {
       }
     }
     if (!res.ok) {
-      const code = payload?.error?.code ?? payload?.code ?? 'REQUEST_FAILED';
-      const message = payload?.error?.message ?? payload?.message ?? res.statusText;
-      throw new ApiClientError(res.status, code, message, payload?.error?.details ?? payload?.details);
+      const htmlResponse = payload == null;
+      const code =
+        payload?.error?.code ??
+        payload?.code ??
+        (res.status >= 500 ? 'SERVER_ERROR' : 'REQUEST_FAILED');
+      const message =
+        payload?.error?.message ??
+        payload?.message ??
+        (res.status >= 500
+          ? `Server error ${res.status}: ${res.statusText || 'the server did not respond correctly'}. Please try again or contact support.`
+          : res.statusText || 'Request failed');
+      throw new ApiClientError(res.status, code, message, {
+        ...(payload?.error?.details ?? payload?.details ?? {}),
+        ...(htmlResponse && res.status >= 500 ? { htmlResponse: true } : {}),
+      });
     }
     return (payload?.data !== undefined ? payload.data : payload) as T;
   }
