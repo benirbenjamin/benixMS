@@ -9,7 +9,7 @@ import { useAuth } from '../lib/auth';
 import { PublicLayout } from '../components/PublicLayout';
 import { Card, Spinner } from '../components/ui';
 
-const CURRENCIES = ['RWF', 'USD', 'EUR', 'KES', 'UGX', 'TZS', 'NGN', 'GHS', 'ZAR', 'GBP'];
+const CURRENCIES = ['RWF', 'USD', 'UGX', 'NGN', 'KES'];
 const PLAN_MONTHS = [1, 3, 6, 12];
 
 export function Pricing() {

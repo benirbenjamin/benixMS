@@ -1,7 +1,7 @@
 # Flutterwave payments (multi-currency)
 
 BenixMS uses **Flutterwave Standard Payments (v3)** for subscription payments.
-Users can pay in RWF, USD, EUR, GBP, KES, UGX, TZS, NGN, GHS or ZAR. Amounts are converted
+Users can pay in **RWF, USD, UGX, NGN or KES**. Amounts are converted
 using **live exchange rates** and confirmed through Flutterwave's webhook + live verify API.
 
 ## Required environment variables
@@ -16,7 +16,7 @@ FLUTTERWAVE_ENCRYPTION_KEY=
 
 FLUTTERWAVE_BASE_URL=https://api.flutterwave.com/v3
 FLUTTERWAVE_REDIRECT_URL=
-FLUTTERWAVE_PAYMENT_OPTIONS=card,mobilemoney,banktransfer,ussd
+
 PLATFORM_BASE_CURRENCY=RWF
 EXCHANGE_RATE_API_URL=https://open.er-api.com/v6/latest
 EXCHANGE_RATE_CACHE_MINUTES=10
@@ -48,7 +48,7 @@ Use test keys first (`FLWSECK_TEST-...`), then replace them with live keys
 - The public pricing page, subscription page, and checkout use live rates from
   `EXCHANGE_RATE_API_URL` (default `https://open.er-api.com/v6/latest`, no API key needed).
 - Example: `GET /api/exchange-rates?base=RWF` returns `{ base, rates, updatedAt }`.
-- When a user pays in USD/EUR/etc., the subscription payment stores:
+- When a user pays in USD/UGX/NGN/KES, the subscription payment stores:
   - `amount` + `currency` = what the user actually paid (sent to Flutterwave),
   - `baseAmount` + `baseCurrency` + `exchangeRate` = platform reporting amount.
 - Custom negotiated per-business prices are converted with the same live rate.

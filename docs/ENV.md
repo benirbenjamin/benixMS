@@ -33,7 +33,7 @@ All secrets live on the **server only**. Never put them in the web, desktop or m
 
 | `FLUTTERWAVE_BASE_URL` | no | Default `https://api.flutterwave.com/v3` |
 | `FLUTTERWAVE_REDIRECT_URL` | no | Optional payment return URL (defaults to `/subscription?reference=...`) |
-| `FLUTTERWAVE_PAYMENT_OPTIONS` | no | Default `card,mobilemoney,banktransfer,ussd` |
+
 | `PLATFORM_BASE_CURRENCY` | no | Currency plan prices are stored in (default `RWF`) |
 | `EXCHANGE_RATE_API_URL` | no | Live FX API base (default `https://open.er-api.com/v6/latest`) |
 | `EXCHANGE_RATE_CACHE_MINUTES` | no | Cache live rates for N minutes (default 10) |

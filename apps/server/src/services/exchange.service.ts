@@ -4,18 +4,7 @@ import { requestJson } from '../lib/http-client.js';
 import { ApiError } from '../lib/errors.js';
 import { logger } from '../logger.js';
 
-export const SUPPORTED_PAYMENT_CURRENCIES = [
-  'RWF',
-  'USD',
-  'EUR',
-  'GBP',
-  'KES',
-  'UGX',
-  'TZS',
-  'NGN',
-  'GHS',
-  'ZAR',
-] as const;
+export const SUPPORTED_PAYMENT_CURRENCIES = ['RWF', 'USD', 'UGX', 'NGN', 'KES'] as const;
 
 interface RatesCacheEntry {
   base: string;

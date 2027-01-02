@@ -72,7 +72,7 @@ import {
   isFlutterwaveConfigured,
   verifyPaymentByReference,
 } from '../services/flutterwave.service.js';
-import { convertCurrency } from '../services/exchange.service.js';
+import { convertCurrency, SUPPORTED_PAYMENT_CURRENCIES } from '../services/exchange.service.js';
 import {
   addUserReply,
   createSupportTicket,
@@ -1057,6 +1057,13 @@ router.post(
     const requestedCurrency = String(
       req.body?.currency ?? req.business!.currency ?? config.billing.baseCurrency,
     ).toUpperCase();
+    if (!(SUPPORTED_PAYMENT_CURRENCIES as readonly string[]).includes(requestedCurrency)) {
+      throw new ApiError(
+        400,
+        'UNSUPPORTED_CURRENCY',
+        `Currency ${requestedCurrency} is not supported. Use one of: ${SUPPORTED_PAYMENT_CURRENCIES.join(', ')}`,
+      );
+    }
     const quote = await convertCurrency(baseAmount, config.billing.baseCurrency, requestedCurrency);
     const reference = `SUB-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
     const payment = await prisma.subscriptionPayment.create({
@@ -1113,6 +1120,13 @@ router.get(
     const planId = String(req.query.planId ?? '');
     const months = Math.max(1, Math.min(36, Number(req.query.months ?? 1)));
     const currency = String(req.query.currency ?? req.business!.currency ?? config.billing.baseCurrency).toUpperCase();
+    if (!(SUPPORTED_PAYMENT_CURRENCIES as readonly string[]).includes(currency)) {
+      throw new ApiError(
+        400,
+        'UNSUPPORTED_CURRENCY',
+        `Currency ${currency} is not supported. Use one of: ${SUPPORTED_PAYMENT_CURRENCIES.join(', ')}`,
+      );
+    }
     const plan = await prisma.subscriptionPlan.findUnique({ where: { id: planId } });
     if (!plan) throw new ApiError(404, 'PLAN_NOT_FOUND', 'Subscription plan not found');
     const state = await getSubscriptionState(bId(req));

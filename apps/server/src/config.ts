@@ -63,7 +63,6 @@ export const config = {
     encryptionKey: env.FLUTTERWAVE_ENCRYPTION_KEY ?? '',
     baseUrl: env.FLUTTERWAVE_BASE_URL || 'https://api.flutterwave.com/v3',
     redirectUrl: env.FLUTTERWAVE_REDIRECT_URL ?? '',
-    paymentOptions: env.FLUTTERWAVE_PAYMENT_OPTIONS || 'card,mobilemoney,banktransfer,ussd',
   },
   billing: {
     /** Platform plan prices are stored in this currency; other currencies use live conversion. */

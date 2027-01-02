@@ -42,6 +42,17 @@ function headers(): Record<string, string> {
   };
 }
 
+/** Valid Flutterwave payment options for the currencies BenixMS supports. */
+export function paymentOptionsForCurrency(currency: string): string {
+  const code = currency.toUpperCase();
+  const options = new Set<string>(['card', 'banktransfer']);
+  if (code === 'RWF') options.add('mobilemoneyrwanda');
+  if (code === 'UGX') options.add('mobilemoneyuganda');
+  if (code === 'NGN') options.add('ussd');
+  if (code === 'KES') options.add('mpesa');
+  return Array.from(options).join(',');
+}
+
 function extractErrorMessage(raw: any, fallback: string): string {
   const errors = Array.isArray(raw?.errors)
     ? raw.errors
@@ -129,7 +140,8 @@ export async function initiatePayment(input: FlutterwaveInitiateInput): Promise<
     amount: String(input.amount),
     currency: input.currency.toUpperCase(),
     redirect_url: redirectUrl,
-    payment_options: config.flutterwave.paymentOptions,
+    payment_options: paymentOptionsForCurrency(input.currency),
+    // Never trust an arbitrary env list; Flutterwave validates this field strictly.
     customer: {
       email: input.customerEmail || 'customer@benix.space',
       name: input.customerName || 'BenixMS customer',

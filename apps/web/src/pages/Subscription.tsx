@@ -56,7 +56,7 @@ export function SubscriptionPage() {
     queryFn: () => api.exchangeRates('RWF'),
     staleTime: 5 * 60 * 1000,
   });
-  const paymentCurrencies = ['RWF', 'USD', 'EUR', 'GBP', 'KES', 'UGX', 'TZS', 'NGN', 'GHS', 'ZAR'];
+  const paymentCurrencies = ['RWF', 'USD', 'UGX', 'NGN', 'KES'];
   const fxRate = currency === 'RWF' ? 1 : fx?.rates?.[currency];
 
   const payMut = useMutation({
