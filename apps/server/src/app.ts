@@ -17,6 +17,14 @@ import { completeSubscriptionPayment, listPublicPlans } from './services/subscri
 import { prisma } from './db.js';
 import { verifyWebhookSignature } from './services/benixpay.service.js';
 import { verifyWhatsAppSignature } from './services/whatsapp.service.js';
+import { verifyPaymentById, verifyWebhookHash } from './services/flutterwave.service.js';
+import { getExchangeRates } from './services/exchange.service.js';
+import {
+  addUserReply,
+  createSupportTicket,
+  getTicketForUser,
+  listTicketsForUser,
+} from './services/support.service.js';
 import { processEmailQueue } from './email/service.js';
 import { runScheduledJobs } from './workers/jobs.js';
 import adminRouter from './routes/admin.routes.js';
@@ -90,6 +98,65 @@ export function createApp() {
     asyncHandler(async (_req, res) => ok(res, toPlain(await listPublicPlans()))),
   );
 
+  app.get(
+    '/api/exchange-rates',
+    asyncHandler(async (req, res) => {
+      const base = typeof req.query.base === 'string' && req.query.base ? req.query.base : undefined;
+      return ok(res, await getExchangeRates(base));
+    }),
+  );
+
+  // Public contact/support ticket endpoints (contact page).
+  app.post(
+    '/api/contact/tickets',
+    asyncHandler(async (req, res) => {
+      const body = (req.body ?? {}) as Record<string, any>;
+      const name = String(body.name ?? '').trim();
+      const email = String(body.email ?? '').trim().toLowerCase();
+      const subject = String(body.subject ?? '').trim();
+      const message = String(body.message ?? '').trim();
+      if (!name || !email || !subject || !message) {
+        throw new ApiError(400, 'INVALID_TICKET', 'Name, email, subject and message are required');
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw new ApiError(400, 'INVALID_EMAIL', 'Please provide a valid email address');
+      }
+      const ticket = await createSupportTicket({
+        name,
+        email,
+        phone: body.phone ? String(body.phone) : undefined,
+        subject,
+        message,
+      });
+      return created(res, ticket);
+    }),
+  );
+
+  app.get(
+    '/api/contact/tickets/:ticketId',
+    asyncHandler(async (req, res) => {
+      const email = typeof req.query.email === 'string' ? req.query.email : '';
+      const ticket = await getTicketForUser(req.params.ticketId, { email });
+      return ok(res, ticket);
+    }),
+  );
+
+  app.post(
+    '/api/contact/tickets/:ticketId/reply',
+    asyncHandler(async (req, res) => {
+      const body = (req.body ?? {}) as Record<string, any>;
+      const email = String(body.email ?? '').trim().toLowerCase();
+      const reply = String(body.message ?? '').trim();
+      if (!email || !reply) throw new ApiError(400, 'INVALID_REPLY', 'Email and message are required');
+      const ticket = await addUserReply(req.params.ticketId, {
+        body: reply,
+        name: String(body.name ?? email),
+        email,
+      });
+      return ok(res, ticket);
+    }),
+  );
+
   app.use('/api/auth', authRouter);
 
   // BenixPay webhook (X-BenixPay-Signature: t=...,v1=... HMAC-SHA256 verified when BENIXPAY_WEBHOOK_SECRET is set).
@@ -115,6 +182,37 @@ export function createApp() {
         await completeSubscriptionPayment(String(reference), body);
       }
       return ok(res, { received: true });
+    }),
+  );
+
+  // Flutterwave webhook: verifies the configured secret hash, then confirms the transaction live.
+  app.post(
+    '/api/webhooks/flutterwave',
+    asyncHandler(async (req, res) => {
+      const signature = (req.headers['verif-hash'] ?? req.headers['Verif-Hash']) as string | undefined;
+      if (!verifyWebhookHash(signature)) {
+        throw new ApiError(401, 'INVALID_SIGNATURE', 'Invalid Flutterwave webhook hash');
+      }
+      const body = (req.body ?? {}) as Record<string, any>;
+      const event = String(body.event ?? body['event.type'] ?? '').toLowerCase();
+      const data = (body.data ?? body) as Record<string, any>;
+      const reference = data.tx_ref ?? data.txRef ?? data.reference;
+      const isCharge = event === 'charge.completed' || event === '' || event.includes('charge');
+      if (isCharge && reference) {
+        let paid = String(data.status ?? '').toLowerCase() === 'successful';
+        let raw: unknown = body;
+        if (data.id) {
+          try {
+            const verified = await verifyPaymentById(data.id);
+            paid = verified.paid;
+            raw = verified.raw;
+          } catch {
+            // Fall back to webhook status only if the live verification endpoint is unreachable.
+          }
+        }
+        if (paid) await completeSubscriptionPayment(String(reference), raw);
+      }
+      return res.status(200).json({ received: true });
     }),
   );
 

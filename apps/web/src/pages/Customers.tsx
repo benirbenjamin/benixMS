@@ -15,6 +15,7 @@ export function Customers() {
   const qc = useQueryClient();
   const currency = business?.currency ?? 'RWF';
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<any | null>(null);
   const [form, setForm] = useState(emptyCustomer);
   const [paying, setPaying] = useState<any | null>(null);
   const [pay, setPay] = useState({ amount: '', method: 'CASH' });
@@ -27,22 +28,42 @@ export function Customers() {
   });
 
   const createMut = useMutation({
-    mutationFn: () =>
-      api.createCustomer(businessId!, {
+    mutationFn: () => {
+      const payload = {
         name: form.name,
         phone: form.phone || undefined,
         email: form.email || undefined,
         address: form.address || undefined,
         creditLimit: Number(form.creditLimit || 0),
         paymentDueDays: Number(form.paymentDueDays || 30),
-      }),
+      };
+      return editing
+        ? api.updateCustomer(businessId!, editing.id, payload)
+        : api.createCustomer(businessId!, payload);
+    },
     onSuccess: () => {
       setOpen(false);
+      setEditing(null);
       setForm(emptyCustomer);
       void qc.invalidateQueries({ queryKey: ['customers'] });
+      void qc.invalidateQueries({ queryKey: ['debts'] });
     },
     onError: (e) => setError(apiErrorMessage(e)),
   });
+
+  function openEdit(customer: any) {
+    setError('');
+    setEditing(customer);
+    setForm({
+      name: customer.name ?? '',
+      phone: customer.phone ?? '',
+      email: customer.email ?? '',
+      address: customer.address ?? '',
+      creditLimit: String(Number(customer.creditLimit ?? 0)),
+      paymentDueDays: String(Number(customer.paymentDueDays ?? 30)),
+    });
+    setOpen(true);
+  }
 
   const payMut = useMutation({
     mutationFn: () =>
@@ -51,6 +72,7 @@ export function Customers() {
       setPaying(null);
       setPay({ amount: '', method: 'CASH' });
       void qc.invalidateQueries();
+      void qc.invalidateQueries({ queryKey: ['debts'] });
     },
     onError: (e) => setError(apiErrorMessage(e)),
   });
@@ -60,7 +82,7 @@ export function Customers() {
       <PageHeader
         title={t('customers.title')}
         actions={
-          <Button onClick={() => { setError(''); setOpen(true); }}>
+          <Button onClick={() => { setError(''); setEditing(null); setForm(emptyCustomer); setOpen(true); }}>
             <Plus className="h-4 w-4" /> {t('customers.add_customer')}
           </Button>
         }
@@ -96,9 +118,14 @@ export function Customers() {
                   </td>
                   <td className="text-right">{formatMoney(Number(c.creditLimit), currency)}</td>
                   <td className="text-right">
-                    <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => { setError(''); setPaying(c); }}>
-                      {t('customers.record_payment')}
-                    </Button>
+                    <div className="flex justify-end gap-1">
+                      <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => openEdit(c)}>
+                        Edit
+                      </Button>
+                      <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => { setError(''); setPaying(c); }}>
+                        {t('customers.record_payment')}
+                      </Button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -109,11 +136,11 @@ export function Customers() {
 
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
-        title={t('customers.add_customer')}
+        onClose={() => { setOpen(false); setEditing(null); }}
+        title={editing ? `Edit customer — ${editing.name}` : t('customers.add_customer')}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setOpen(false)}>{t('common.cancel')}</Button>
+            <Button variant="secondary" onClick={() => { setOpen(false); setEditing(null); }}>{t('common.cancel')}</Button>
             <Button loading={createMut.isPending} onClick={() => createMut.mutate()} disabled={!form.name}>{t('common.save')}</Button>
           </>
         }

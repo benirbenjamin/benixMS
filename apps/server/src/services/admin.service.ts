@@ -3,15 +3,17 @@ import { prisma } from '../db.js';
 import { hashPassword } from '../lib/password.js';
 import { ApiError } from '../lib/errors.js';
 import { toPlain } from '../lib/serialize.js';
+import { getDeepSeekBalance } from '../ai/deepseek.js';
 import { sendSubscriptionPaymentMessage } from './billing-message.service.js';
+import { countOpenTickets } from './support.service.js';
 import { activateOrExtendSubscription, effectivePriceForMonths } from './subscription.service.js';
 import { isWhatsAppConfigured } from './whatsapp.service.js';
 
 export async function getAdminOverview() {
-  const [businesses, activeSubs, payments, aiRows, emailCount, users, pendingPayments] = await Promise.all([
+  const [businesses, activeSubs, payments, aiRows, emailCount, users, pendingPayments, openTickets] = await Promise.all([
     prisma.business.count(),
     prisma.subscription.count({ where: { status: 'ACTIVE' } }),
-    prisma.subscriptionPayment.findMany({ where: { status: 'PAID' }, select: { amount: true } }),
+    prisma.subscriptionPayment.findMany({ where: { status: 'PAID' }, select: { amount: true, baseAmount: true } }),
     prisma.aiToolExecution.aggregate({
       _count: { _all: true },
       _sum: { tokensIn: true, tokensOut: true },
@@ -19,21 +21,31 @@ export async function getAdminOverview() {
     prisma.emailLog.count(),
     prisma.user.count(),
     prisma.subscriptionPayment.count({ where: { status: 'PENDING' } }),
+    countOpenTickets(),
   ]);
-  const revenue = roundMoney(payments.reduce((a, p) => a + Number(p.amount), 0));
+  const revenue = roundMoney(
+    payments.reduce((a, p) => a + Number(p.baseAmount ?? p.amount), 0),
+  );
   return {
     totalBusinesses: businesses,
     activeSubscriptions: activeSubs,
     platformRevenue: revenue,
+    platformBaseCurrency: 'RWF',
     aiRequests: aiRows._count._all,
     aiTokensIn: aiRows._sum.tokensIn ?? 0,
     aiTokensOut: aiRows._sum.tokensOut ?? 0,
     emailCount,
     totalUsers: users,
     pendingPayments,
+    openTickets,
     smtpConfigured: Boolean(process.env.SMTP_PASSWORD),
     whatsappConfigured: isWhatsAppConfigured(),
+    flutterwaveConfigured: Boolean(process.env.FLUTTERWAVE_SECRET_KEY),
   };
+}
+
+export async function getAdminAiBalance() {
+  return getDeepSeekBalance();
 }
 
 export async function listAdminBusinesses(query: { search?: string } = {}) {

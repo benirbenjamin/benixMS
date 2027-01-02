@@ -107,6 +107,7 @@ model Business {
   backupRecords      BackupRecord[]
   reportSchedules    ReportSchedule[]
   counters           Counter[]
+  supportTickets     SupportTicket[]
 }
 
 model BusinessMember {
@@ -635,6 +636,10 @@ model SubscriptionPayment {
   planId            String
   amount            Decimal   @db.Decimal(18, 4)
   currency          String    @default("RWF")
+  /// Amount in the platform base currency (for revenue reporting when paying in another currency).
+  baseAmount        Decimal?  @db.Decimal(18, 4)
+  baseCurrency      String?
+  exchangeRate      Decimal?  @db.Decimal(18, 6)
   months            Int       @default(1)
   provider          String    @default("BENIXPAY")
   providerReference String?   @unique
@@ -872,4 +877,40 @@ model Counter {
   business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
 
   @@unique([businessId, key])
+}
+
+model SupportTicket {
+  id         String   @id @default(uuid())
+  number     String   @unique
+  businessId String?
+  userId     String?
+  name       String
+  email      String
+  phone      String?
+  subject    String
+  message    String
+  status     String   @default("OPEN") // OPEN | ANSWERED | CLOSED
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  business Business? @relation(fields: [businessId], references: [id], onDelete: SetNull)
+  messages SupportTicketMessage[]
+
+  @@index([email])
+  @@index([businessId, updatedAt])
+  @@index([status, updatedAt])
+}
+
+model SupportTicketMessage {
+  id           String   @id @default(uuid())
+  ticketId     String
+  senderType   String   // USER | ADMIN
+  senderUserId String?
+  senderName   String
+  body         String
+  createdAt    DateTime @default(now())
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
 }

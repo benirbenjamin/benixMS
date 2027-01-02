@@ -20,6 +20,7 @@ export function SubscriptionPage() {
   const qc = useQueryClient();
   const [params] = useSearchParams();
   const [months, setMonths] = useState(1);
+  const [currency, setCurrency] = useState('RWF');
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [reference, setReference] = useState('');
@@ -34,14 +35,21 @@ export function SubscriptionPage() {
     queryKey: ['plans'],
     queryFn: () => api.listPlans(),
   });
+  const { data: fx } = useQuery({
+    queryKey: ['exchange-rates', 'RWF'],
+    queryFn: () => api.exchangeRates('RWF'),
+    staleTime: 5 * 60 * 1000,
+  });
+  const paymentCurrencies = ['RWF', 'USD', 'EUR', 'GBP', 'KES', 'UGX', 'TZS', 'NGN', 'GHS', 'ZAR'];
+  const fxRate = currency === 'RWF' ? 1 : fx?.rates?.[currency];
 
   const payMut = useMutation({
-    mutationFn: (planId: string) => api.initiateSubscriptionPayment(businessId!, { planId, months }),
+    mutationFn: (planId: string) => api.initiateSubscriptionPayment(businessId!, { planId, months, currency }),
     onSuccess: (res: any) => {
       setError('');
       setReference(res.reference ?? '');
       setCheckoutUrl(res.checkoutUrl ?? '');
-      setInfo('Payment initiated. Complete the payment on BenixPay and it will be confirmed automatically.');
+      setInfo('Payment initiated on Flutterwave. Complete the payment on the Flutterwave checkout page and it will be confirmed automatically.');
       if (res.checkoutUrl) window.open(res.checkoutUrl, '_blank');
       void qc.invalidateQueries({ queryKey: ['subscription'] });
     },
@@ -52,7 +60,7 @@ export function SubscriptionPage() {
     const ref = params.get('reference');
     if (!ref || !businessId) return;
     setReference(ref);
-    setInfo('Checking payment status with BenixPay...');
+    setInfo('Checking payment status with Flutterwave...');
     let cancelled = false;
     let done = false;
     async function check() {
@@ -67,7 +75,7 @@ export function SubscriptionPage() {
           done = true;
           setInfo('Payment failed or was cancelled. You can try again.');
         } else {
-          setInfo('Payment pending. Waiting for BenixPay confirmation...');
+          setInfo('Payment pending. Waiting for Flutterwave confirmation...');
         }
       } catch {
         // Keep waiting; webhook settlement may still be in flight.
@@ -146,7 +154,7 @@ export function SubscriptionPage() {
               rel="noopener noreferrer"
               className="text-xs font-semibold text-brand-600 hover:underline"
             >
-              Open BenixPay checkout
+              Open Flutterwave checkout
             </a>
           )}
           {reference && (
@@ -160,7 +168,7 @@ export function SubscriptionPage() {
         </div>
       )}
 
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+      <div className="mb-3 flex flex-wrap items-center gap-3">
         <span className="text-sm font-medium">{t('subscription.renew')} — duration:</span>
         {MONTH_OPTIONS.map((o) => (
           <button
@@ -173,6 +181,19 @@ export function SubscriptionPage() {
             {o.label}
           </button>
         ))}
+        <label className="flex items-center gap-2 text-sm">
+          <span className="text-slate-500">Pay in</span>
+          <select className="input w-auto py-1.5" value={currency} onChange={(e) => setCurrency(e.target.value)}>
+            {paymentCurrencies.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+        </label>
+        {currency !== 'RWF' && (
+          <span className="text-xs text-slate-400">
+            {fxRate ? `Live rate: 1 RWF = ${fxRate.toFixed(4)} ${currency}` : 'Loading live exchange rate…'}
+          </span>
+        )}
       </div>
 
       <div className="grid gap-4 md:grid-cols-3">
@@ -181,21 +202,28 @@ export function SubscriptionPage() {
             sub.subscription && sub.subscription.planId === plan.id && sub.subscription.customMonthlyPrice != null
               ? Number(sub.subscription.customMonthlyPrice)
               : null;
-          const price = (() => {
+          const basePrice = (() => {
             if (customForThisPlan !== null) return customForThisPlan * months;
             if (months === 3 && plan.quarterlyPrice != null) return Number(plan.quarterlyPrice);
             if (months === 6 && plan.semiAnnualPrice != null) return Number(plan.semiAnnualPrice);
             if (months === 12 && plan.yearlyPrice != null) return Number(plan.yearlyPrice);
             return Number(plan.monthlyPrice) * months;
           })();
+          const price = fxRate ? basePrice * fxRate : basePrice;
+          const displayCurrency = fxRate ? currency : 'RWF';
           const limits = plan.limits ?? {};
           return (
             <Card key={plan.id} className="flex flex-col">
               <h3 className="text-base font-bold">{plan.name}</h3>
               <p className="mb-2 text-xs text-slate-400">{plan.description}</p>
-              <p className="mb-3 text-xl font-bold text-brand-600 dark:text-brand-400">
-                {formatMoney(price, 'RWF')}
+              <p className="mb-1 text-xl font-bold text-brand-600 dark:text-brand-400">
+                {formatMoney(price, displayCurrency)}
               </p>
+              {displayCurrency !== 'RWF' && (
+                <p className="mb-2 text-xs text-slate-400">
+                  ≈ {formatMoney(basePrice, 'RWF')} · live conversion via Flutterwave checkout
+                </p>
+              )}
               {customForThisPlan !== null && (
                 <p className="mb-2 text-xs text-brand-600 dark:text-brand-400">
                   Negotiated price: {formatMoney(customForThisPlan, 'RWF')} / month

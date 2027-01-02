@@ -8,6 +8,7 @@ import {
   CreditCard,
   HandCoins,
   LayoutDashboard,
+  LifeBuoy,
   LogOut,
   Menu,
   Moon,
@@ -32,7 +33,7 @@ import { Logo } from './Logo';
 import { Select } from './ui';
 
 const NAV = [
-  { to: '/', labelKey: 'nav.dashboard', icon: LayoutDashboard, end: true },
+  { to: '/dashboard', labelKey: 'nav.dashboard', icon: LayoutDashboard, end: true },
   { to: '/pos', labelKey: 'nav.pos', icon: ReceiptText },
   { to: '/inventory', labelKey: 'nav.inventory', icon: Package },
   { to: '/sales', labelKey: 'nav.sales', icon: ReceiptText },
@@ -45,6 +46,7 @@ const NAV = [
   { to: '/notifications', labelKey: 'nav.notifications', icon: Bell },
   { to: '/ai', labelKey: 'nav.ai_assistant', icon: Bot },
   { to: '/subscription', labelKey: 'nav.subscription', icon: CreditCard },
+  { to: '/support', labelKey: 'public.support_title', icon: LifeBuoy },
   { to: '/settings', labelKey: 'nav.settings', icon: Settings },
 ];
 
@@ -260,7 +262,7 @@ export function Layout() {
       {/* Mobile bottom navigation (mirrors the Android app) */}
       <nav className="fixed bottom-0 left-0 right-0 z-30 grid grid-cols-5 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 lg:hidden">
         {[
-          { to: '/', labelKey: 'nav.dashboard', icon: LayoutDashboard, end: true },
+          { to: '/dashboard', labelKey: 'nav.dashboard', icon: LayoutDashboard, end: true },
           { to: '/pos', labelKey: 'nav.pos', icon: ReceiptText, end: false },
           { to: '/inventory', labelKey: 'nav.inventory', icon: Package, end: false },
           { to: '/sales', labelKey: 'nav.sales', icon: ReceiptText, end: false },

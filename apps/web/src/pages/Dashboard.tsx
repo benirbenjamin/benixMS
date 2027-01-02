@@ -69,7 +69,7 @@ export function Dashboard() {
         <div className="mb-4 flex flex-wrap items-start gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <div className="min-w-0 flex-1">
-            <p className="font-semibold">Some records are incomplete</p>
+            <p className="font-semibold">{t('dashboard.incomplete_banner')}</p>
             <p className="text-xs">
               {monthIncomplete
                 ? `Profit is incomplete: ${data.month.unknownCostSalesCount} sale(s) this month have unknown purchase costs. Confirmed profit only includes sales with confirmed costs.`
@@ -80,25 +80,25 @@ export function Dashboard() {
             </p>
           </div>
           <Link to="/inventory" className="text-xs font-semibold underline">
-            Review &amp; fix
+            {t('common.review')}
           </Link>
         </div>
       )}
 
       <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          label={`${t('dashboard.today_sales')} (recorded)`}
+          label={t('dashboard.today_sales')}
           value={money(data.today.sales)}
           hint={`${data.today.salesCount} sale(s)`}
           tone="blue"
           to="/sales"
         />
         <StatCard
-          label="Confirmed gross profit"
+          label={t('dashboard.confirmed_gross_profit')}
           value={money(data.today.confirmedGrossProfit)}
           hint={
             todayIncomplete
-              ? 'Incomplete — excludes sales with unknown cost'
+              ? t('common.incomplete')
               : `COGS ${money(data.today.confirmedCogs)}`
           }
           tone={todayIncomplete ? 'amber' : 'green'}
@@ -106,16 +106,16 @@ export function Dashboard() {
         />
         {(data.today.estimatedGrossProfit !== 0 || data.today.profitCompleteness === 'estimated') && (
           <StatCard
-            label="Estimated gross profit"
+            label={t('dashboard.estimated_gross_profit')}
             value={money(data.today.estimatedGrossProfit)}
-            hint="Not confirmed — based on estimated costs"
+            hint={t('common.not_confirmed')}
             tone="amber"
             to="/reports"
           />
         )}
         {(data.today.unknownCostRevenue > 0 || data.today.unknownCostSalesCount > 0) && (
           <StatCard
-            label="Unknown-cost revenue"
+            label={t('dashboard.unknown_cost_revenue')}
             value={money(data.today.unknownCostRevenue)}
             hint={`${data.today.unknownCostSalesCount} sale(s) — cost unknown, profit not determined`}
             tone="amber"
@@ -123,7 +123,7 @@ export function Dashboard() {
           />
         )}
         <StatCard
-          label="Confirmed net profit"
+          label={t('dashboard.confirmed_net_profit')}
           value={money(data.today.confirmedNetProfit)}
           hint={`${t('dashboard.today_expenses')}: ${money(data.today.expenses)}${todayIncomplete ? ' · incomplete' : ''}`}
           tone={data.today.confirmedNetProfit >= 0 ? (todayIncomplete ? 'amber' : 'green') : 'red'}
@@ -139,7 +139,7 @@ export function Dashboard() {
           to="/debts"
         />
         <StatCard
-          label="Inventory value (reliable)"
+          label={t('dashboard.inventory_value_reliable')}
           value={money(data.inventoryValue ?? 0)}
           hint={
             incomplete.unknownStockCount + incomplete.unknownCostCount > 0
@@ -162,7 +162,7 @@ export function Dashboard() {
           </div>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div>
-              <p className="text-xs text-slate-500">Revenue (recorded)</p>
+              <p className="text-xs text-slate-500">{t('dashboard.revenue_recorded')}</p>
               <p className="text-lg font-bold">{money(data.month.revenue)}</p>
               {revDiff !== null && (
                 <p className={`text-xs ${revDiff >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
@@ -172,11 +172,11 @@ export function Dashboard() {
               )}
             </div>
             <div>
-              <p className="text-xs text-slate-500">Revenue with confirmed costs</p>
+              <p className="text-xs text-slate-500">{t('dashboard.revenue_confirmed')}</p>
               <p className="text-lg font-bold">{money(data.month.confirmedRevenue)}</p>
             </div>
             <div>
-              <p className="text-xs text-slate-500">Revenue with unknown costs</p>
+              <p className="text-xs text-slate-500">{t('dashboard.revenue_unknown')}</p>
               <p className={`text-lg font-bold ${data.month.unknownCostRevenue > 0 ? 'text-amber-600' : ''}`}>
                 {money(data.month.unknownCostRevenue)}
               </p>
@@ -185,34 +185,34 @@ export function Dashboard() {
               )}
             </div>
             <div>
-              <p className="text-xs text-slate-500">Confirmed COGS</p>
+              <p className="text-xs text-slate-500">{t('dashboard.confirmed_cogs')}</p>
               <p className="text-lg font-bold">{money(data.month.confirmedCogs)}</p>
               {data.month.estimatedCogs > 0 && (
                 <p className="text-xs text-amber-600">Estimated COGS: {money(data.month.estimatedCogs)}</p>
               )}
             </div>
             <div>
-              <p className="text-xs text-slate-500">Confirmed gross profit</p>
+              <p className="text-xs text-slate-500">{t('dashboard.confirmed_gross_profit')}</p>
               <p className="text-lg font-bold">{money(data.month.confirmedGrossProfit)}</p>
             </div>
             <div>
-              <p className="text-xs text-slate-500">Estimated gross profit</p>
+              <p className="text-xs text-slate-500">{t('dashboard.estimated_gross_profit')}</p>
               <p className="text-lg font-bold text-amber-600">{money(data.month.estimatedGrossProfit)}</p>
-              <p className="text-xs text-slate-400">Not confirmed</p>
+              <p className="text-xs text-slate-400">{t('common.not_confirmed')}</p>
             </div>
             <div>
-              <p className="text-xs text-slate-500">Confirmed net profit</p>
+              <p className="text-xs text-slate-500">{t('dashboard.confirmed_net_profit')}</p>
               <p className="text-lg font-bold">{money(data.month.confirmedNetProfit)}</p>
               <p className="text-xs text-slate-400">{t('dashboard.monthly_expenses')}: {money(data.month.expenses)}</p>
             </div>
             <div>
-              <p className="text-xs text-slate-500">Profit completeness</p>
+              <p className="text-xs text-slate-500">{t('dashboard.profit_completeness')}</p>
               <p className={`text-sm font-semibold ${monthIncomplete ? 'text-amber-600' : 'text-emerald-600'}`}>
                 {data.month.profitCompleteness === 'complete'
-                  ? 'Complete'
+                  ? t('common.complete')
                   : data.month.profitCompleteness === 'estimated'
-                    ? 'Estimated only'
-                    : 'Incomplete'}
+                    ? t('common.estimated_only')
+                    : t('common.incomplete')}
               </p>
               {data.month.unknownCostSalesCount > 0 && (
                 <p className="text-xs text-amber-600">{data.month.unknownCostSalesCount} sale(s) with unknown cost</p>

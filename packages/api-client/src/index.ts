@@ -441,11 +441,43 @@ export class BenixClient {
   listPlans() {
     return this.request<any[]>('GET', '/api/plans', { auth: false });
   }
-  initiateSubscriptionPayment(businessId: string, input: { planId: string; months?: number }) {
+  exchangeRates(base = 'RWF') {
+    return this.request<{ base: string; rates: Record<string, number>; updatedAt?: string }>('GET', '/api/exchange-rates', {
+      query: { base },
+      auth: false,
+    });
+  }
+  subscriptionQuote(businessId: string, query: { planId: string; months?: number; currency?: string }) {
+    return this.request<any>('GET', `/api/businesses/${businessId}/subscription/quote`, { query });
+  }
+  initiateSubscriptionPayment(businessId: string, input: { planId: string; months?: number; currency?: string }) {
     return this.request<any>('POST', `/api/businesses/${businessId}/subscription/payments`, { body: input });
   }
   verifySubscriptionPayment(businessId: string, reference: string) {
     return this.request<any>('GET', `/api/businesses/${businessId}/subscription/payments/${reference}`);
+  }
+
+  // ── Support tickets ──────────────────────────────────────────────────────
+  submitContactTicket(input: Record<string, unknown>) {
+    return this.request<any>('POST', '/api/contact/tickets', { body: input, auth: false });
+  }
+  getContactTicket(ticketId: string, email: string) {
+    return this.request<any>('GET', `/api/contact/tickets/${ticketId}`, { query: { email }, auth: false });
+  }
+  replyContactTicket(ticketId: string, input: Record<string, unknown>) {
+    return this.request<any>('POST', `/api/contact/tickets/${ticketId}/reply`, { body: input, auth: false });
+  }
+  listSupportTickets(businessId: string) {
+    return this.request<any[]>('GET', `/api/businesses/${businessId}/support/tickets`);
+  }
+  createSupportTicket(businessId: string, input: Record<string, unknown>) {
+    return this.request<any>('POST', `/api/businesses/${businessId}/support/tickets`, { body: input });
+  }
+  getSupportTicket(businessId: string, ticketId: string) {
+    return this.request<any>('GET', `/api/businesses/${businessId}/support/tickets/${ticketId}`);
+  }
+  replySupportTicket(businessId: string, ticketId: string, input: Record<string, unknown>) {
+    return this.request<any>('POST', `/api/businesses/${businessId}/support/tickets/${ticketId}/reply`, { body: input });
   }
 
   // ── Notifications ────────────────────────────────────────────────────────
@@ -462,6 +494,18 @@ export class BenixClient {
   // ── Admin ────────────────────────────────────────────────────────────────
   adminOverview() {
     return this.request<any>('GET', '/api/admin/overview');
+  }
+  adminAiBalance() {
+    return this.request<any>('GET', '/api/admin/ai/balance');
+  }
+  adminSupportTickets(status?: string) {
+    return this.request<any[]>('GET', '/api/admin/support/tickets', { query: { status } });
+  }
+  adminReplySupportTicket(ticketId: string, input: Record<string, unknown>) {
+    return this.request<any>('POST', `/api/admin/support/tickets/${ticketId}/reply`, { body: input });
+  }
+  adminUpdateSupportTicketStatus(ticketId: string, status: string) {
+    return this.request<any>('PATCH', `/api/admin/support/tickets/${ticketId}/status`, { body: { status } });
   }
   adminListBusinesses(query?: Record<string, string | number | undefined | null>) {
     return this.request<any>('GET', '/api/admin/businesses', { query });

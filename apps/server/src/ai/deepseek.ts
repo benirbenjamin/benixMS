@@ -1,4 +1,5 @@
 import { config } from '../config.js';
+import { prisma } from '../db.js';
 import { ApiError } from '../lib/errors.js';
 import { logger } from '../logger.js';
 
@@ -27,6 +28,67 @@ export function isAiConfigured(): boolean {
   return Boolean(config.deepseek.apiKey);
 }
 
+/** User-facing error: never expose provider balances, keys or raw upstream errors. */
+function aiUnavailableError(): ApiError {
+  return new ApiError(
+    503,
+    'AI_UNAVAILABLE',
+    'The AI assistant is temporarily unavailable. Please try again later or contact support.',
+  );
+}
+
+async function recordProviderIncident(status: number, detail: string) {
+  logger.error({ status, detail: detail.slice(0, 500) }, 'DeepSeek provider error');
+  try {
+    await prisma.auditLog.create({
+      data: {
+        action: status === 402 || /insufficient|balance|quota/i.test(detail) ? 'ai.insufficient_balance' : 'ai.provider_error',
+        entityType: 'AiProvider',
+        metadata: { status, detail: detail.slice(0, 800) } as never,
+      },
+    });
+  } catch {
+    // Audit logging must never break the user request.
+  }
+}
+
+/** Admin-only: inspect the DeepSeek account balance. */
+export async function getDeepSeekBalance(): Promise<{
+  configured: boolean;
+  ok: boolean;
+  isAvailable?: boolean;
+  balances?: { currency: string; totalBalance: string; grantedBalance: string; toppedUpBalance: string }[];
+  error?: string;
+}> {
+  if (!isAiConfigured()) return { configured: false, ok: false, error: 'DEEPSEEK_API_KEY is not set' };
+  try {
+    const res = await fetch(`${config.deepseek.baseUrl.replace(/\/$/, '')}/user/balance`, {
+      headers: { Authorization: `Bearer ${config.deepseek.apiKey}`, Accept: 'application/json' },
+    });
+    const json = (await res.json().catch(() => null)) as {
+      is_available?: boolean;
+      balance_infos?: { currency?: string; total_balance?: string; granted_balance?: string; topped_up_balance?: string }[];
+      error?: { message?: string };
+    } | null;
+    if (!res.ok) {
+      return { configured: true, ok: false, error: json?.error?.message ?? `DeepSeek balance request failed (${res.status})` };
+    }
+    return {
+      configured: true,
+      ok: true,
+      isAvailable: json?.is_available !== false,
+      balances: (json?.balance_infos ?? []).map((b) => ({
+        currency: String(b.currency ?? 'USD'),
+        totalBalance: String(b.total_balance ?? '0'),
+        grantedBalance: String(b.granted_balance ?? '0'),
+        toppedUpBalance: String(b.topped_up_balance ?? '0'),
+      })),
+    };
+  } catch (err) {
+    return { configured: true, ok: false, error: err instanceof Error ? err.message : 'Could not reach DeepSeek' };
+  }
+}
+
 /**
  * Call DeepSeek's OpenAI-compatible chat completions endpoint.
  * Docs: base URL https://api.deepseek.com, model "deepseek-flash".
@@ -37,7 +99,8 @@ export async function chatCompletion(input: {
   temperature?: number;
 }): Promise<ChatResult> {
   if (!isAiConfigured()) {
-    throw new ApiError(503, 'AI_NOT_CONFIGURED', 'The AI assistant is not configured. Set DEEPSEEK_API_KEY on the server.');
+    logger.error('DEEPSEEK_API_KEY is missing');
+    throw aiUnavailableError();
   }
   const url = `${config.deepseek.baseUrl.replace(/\/$/, '')}/chat/completions`;
   const body: Record<string, unknown> = {
@@ -65,15 +128,25 @@ export async function chatCompletion(input: {
       if (!res.ok) {
         const text = await res.text().catch(() => '');
         lastError = `DeepSeek API error ${res.status}: ${text.slice(0, 300)}`;
+        const balanceProblem =
+          res.status === 402 || /insufficient\s*(balance|quota)|balance.*(low|zero)|quota.*exceeded/i.test(text);
+        if (balanceProblem) {
+          await recordProviderIncident(402, text || 'Insufficient balance');
+          throw aiUnavailableError();
+        }
         if (res.status >= 500 && attempt === 0) continue;
-        throw new ApiError(502, 'AI_PROVIDER_ERROR', lastError);
+        await recordProviderIncident(res.status, text);
+        throw aiUnavailableError();
       }
       const json = (await res.json()) as {
         choices?: { message?: ChatMessage }[];
         usage?: ChatResult['usage'];
       };
       const message = json.choices?.[0]?.message;
-      if (!message) throw new ApiError(502, 'AI_PROVIDER_ERROR', 'Empty response from DeepSeek');
+      if (!message) {
+        await recordProviderIncident(502, 'Empty response from DeepSeek');
+        throw aiUnavailableError();
+      }
       return { message, usage: json.usage };
     } catch (err) {
       if (err instanceof ApiError) throw err;
@@ -81,7 +154,8 @@ export async function chatCompletion(input: {
       logger.warn({ err }, 'DeepSeek request failed');
     }
   }
-  throw new ApiError(502, 'AI_PROVIDER_ERROR', lastError || 'Failed to reach the AI provider');
+  await recordProviderIncident(502, lastError || 'Failed to reach the AI provider');
+  throw aiUnavailableError();
 }
 
 /**

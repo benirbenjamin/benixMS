@@ -105,6 +105,9 @@ export function Admin() {
     sendWhatsApp: true,
   });
   const [waTest, setWaTest] = useState({ phone: '', message: 'Hello from BenixMS — WhatsApp test message.' });
+  const [selectedTicket, setSelectedTicket] = useState<any | null>(null);
+  const [ticketReply, setTicketReply] = useState('');
+  const [ticketSending, setTicketSending] = useState(false);
 
   const { data: overview, isLoading } = useQuery({ queryKey: ['admin-overview'], queryFn: () => api.adminOverview() });
   const { data: businesses = [] } = useQuery({ queryKey: ['admin-businesses'], queryFn: () => api.adminListBusinesses() });
@@ -118,6 +121,31 @@ export function Admin() {
   const { data: aiUsage } = useQuery({ queryKey: ['admin-ai'], queryFn: () => api.adminAiUsage() });
   const { data: auditLogs = [] } = useQuery({ queryKey: ['admin-audit'], queryFn: () => api.adminAuditLogs() });
   const { data: waLogs = [] } = useQuery({ queryKey: ['admin-wa-logs'], queryFn: () => api.adminWhatsAppLogs() });
+  const { data: tickets = [] } = useQuery({ queryKey: ['admin-support-tickets'], queryFn: () => api.adminSupportTickets() });
+  const { data: aiBalance } = useQuery({ queryKey: ['admin-ai-balance'], queryFn: () => api.adminAiBalance(), refetchInterval: 60000 });
+
+  const balanceTotal = (aiBalance?.balances ?? []).reduce((sum: number, b: any) => sum + Number(b.totalBalance ?? 0), 0);
+  const aiBalanceProblem = aiBalance && (!aiBalance.ok || aiBalance.isAvailable === false || balanceTotal <= 0);
+
+  async function sendTicketReply() {
+    if (!selectedTicket || !ticketReply.trim()) return;
+    setTicketSending(true);
+    try {
+      await run(async () => {
+        await api.adminReplySupportTicket(selectedTicket.id, { message: ticketReply.trim() });
+        setSelectedTicket(null);
+        setTicketReply('');
+        setNotice('Support reply sent by email/WhatsApp and in-app notification.');
+      });
+    } finally {
+      setTicketSending(false);
+    }
+  }
+
+  async function setTicketStatus(ticket: any, status: string) {
+    await run(() => api.adminUpdateSupportTicketStatus(ticket.id, status));
+    setSelectedTicket((prev: any) => (prev && prev.id === ticket.id ? { ...prev, status } : prev));
+  }
 
   if (!user?.isPlatformAdmin) {
     return <EmptyState title="Administrator access required" />;
@@ -359,6 +387,18 @@ export function Admin() {
       />
       {notice && <p className="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200">{notice}</p>}
       {error && <div className="mb-3"><ErrorText>{error}</ErrorText></div>}
+      {aiBalanceProblem && (
+        <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+          <p className="font-semibold">DeepSeek AI balance alert (admin only)</p>
+          <p className="text-xs">
+            {!aiBalance?.configured
+              ? 'DEEPSEEK_API_KEY is not configured.'
+              : !aiBalance?.ok
+                ? `Balance check failed: ${aiBalance?.error ?? 'unknown error'}`
+                : `The DeepSeek account is unavailable or out of balance${balanceTotal > 0 ? ` (${balanceTotal.toLocaleString()})` : ''}. Top up DeepSeek to restore AI responses. Users only see a generic “AI temporarily unavailable — contact support” message.`}
+          </p>
+        </div>
+      )}
 
       {isLoading || !overview ? (
         <div className="flex justify-center py-20"><Spinner className="h-6 w-6" /></div>
@@ -371,6 +411,9 @@ export function Admin() {
           <StatCard label="Platform revenue" value={String(overview.platformRevenue)} tone="green" />
           <StatCard label="AI requests" value={String(overview.aiRequests)} hint={`tokens in ${overview.aiTokensIn} / out ${overview.aiTokensOut}`} tone="amber" />
           <StatCard label="WhatsApp" value={overview.whatsappConfigured ? 'Configured' : 'Not configured'} tone={overview.whatsappConfigured ? 'green' : 'slate'} />
+          <StatCard label="Flutterwave" value={overview.flutterwaveConfigured ? 'Configured' : 'Not configured'} tone={overview.flutterwaveConfigured ? 'green' : 'slate'} />
+          <StatCard label="Open support tickets" value={String(overview.openTickets ?? (tickets as any[]).filter((t) => t.status !== 'CLOSED').length)} tone={(overview.openTickets ?? 0) > 0 ? 'amber' : 'slate'} />
+          <StatCard label="DeepSeek balance" value={aiBalance?.ok ? `${balanceTotal.toLocaleString()} ${aiBalance.balances?.[0]?.currency ?? ''}` : aiBalance?.configured ? 'Error' : 'Not configured'} hint={aiBalanceProblem ? 'Admin-only alert — check balance' : undefined} tone={aiBalanceProblem ? 'red' : 'green'} />
           <StatCard label="Emails logged" value={String(overview.emailCount ?? emails.length)} tone="slate" />
         </div>
       )}
@@ -571,6 +614,29 @@ export function Admin() {
         </Card>
 
         <Card className="overflow-x-auto xl:col-span-2">
+          <h2 className="mb-3 text-sm font-semibold">Support tickets</h2>
+          {tickets.length === 0 ? <EmptyState title="No support tickets yet" /> : (
+            <table className="table min-w-[720px]">
+              <thead><tr><th>Ticket</th><th>From</th><th>Subject</th><th>Status</th><th>Updated</th><th className="text-right">Actions</th></tr></thead>
+              <tbody>
+                {tickets.slice(0, 30).map((ticket: any) => (
+                  <tr key={ticket.id}>
+                    <td className="text-xs font-medium">{ticket.number}</td>
+                    <td className="text-xs">{ticket.name}<div className="text-slate-400">{ticket.email}{ticket.phone ? ` · ${ticket.phone}` : ''}</div></td>
+                    <td>{ticket.subject}</td>
+                    <td><Badge tone={ticket.status === 'CLOSED' ? 'gray' : ticket.status === 'ANSWERED' ? 'green' : 'yellow'}>{ticket.status}</Badge></td>
+                    <td className="text-xs">{formatDateTime(ticket.updatedAt)}</td>
+                    <td className="text-right">
+                      <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => { setSelectedTicket(ticket); setTicketReply(''); }}>Open</Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Card>
+
+        <Card className="overflow-x-auto xl:col-span-2">
           <h2 className="mb-3 text-sm font-semibold">WhatsApp messages</h2>
           <div className="mb-3 grid gap-2 sm:grid-cols-[1fr_2fr_auto]">
             <Input value={waTest.phone} onChange={(e) => setWaTest({ ...waTest, phone: e.target.value })} placeholder="Phone, e.g. 0788123456" />
@@ -652,6 +718,53 @@ export function Admin() {
           )}
         </Card>
       </div>
+
+      {/* Support ticket thread modal */}
+      <Modal
+        open={Boolean(selectedTicket)}
+        onClose={() => setSelectedTicket(null)}
+        title={selectedTicket ? `Ticket ${selectedTicket.number} — ${selectedTicket.subject}` : 'Ticket'}
+        wide
+        footer={
+          selectedTicket ? (
+            <>
+              <Button variant="secondary" onClick={() => setSelectedTicket(null)}>Close</Button>
+              {selectedTicket.status !== 'CLOSED' ? (
+                <Button variant="secondary" onClick={() => void setTicketStatus(selectedTicket, 'CLOSED')}>Mark closed</Button>
+              ) : (
+                <Button variant="secondary" onClick={() => void setTicketStatus(selectedTicket, 'OPEN')}>Reopen</Button>
+              )}
+              <Button loading={ticketSending} onClick={() => void sendTicketReply()} disabled={!ticketReply.trim()}>Send reply</Button>
+            </>
+          ) : <Button variant="secondary" onClick={() => setSelectedTicket(null)}>Close</Button>
+        }
+      >
+        {selectedTicket && (
+          <div className="space-y-3">
+            <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs dark:bg-slate-800/50">
+              <p><strong>{selectedTicket.name}</strong> · {selectedTicket.email}{selectedTicket.phone ? ` · ${selectedTicket.phone}` : ''}</p>
+              <p className="text-slate-400">{formatDateTime(selectedTicket.createdAt)} · {selectedTicket.business?.name ?? 'No business'}</p>
+            </div>
+            <div className="max-h-[40vh] space-y-2 overflow-y-auto">
+              <div className="rounded-lg bg-slate-100 p-3 text-sm dark:bg-slate-800">
+                <p className="mb-1 text-[11px] font-semibold text-slate-500">Customer</p>
+                <p className="whitespace-pre-line">{selectedTicket.message}</p>
+              </div>
+              {(selectedTicket.messages ?? []).map((m: any) => (
+                <div key={m.id} className={`rounded-lg p-3 text-sm ${m.senderType === 'ADMIN' ? 'bg-brand-50 dark:bg-brand-950/30' : 'bg-slate-100 dark:bg-slate-800'}`}>
+                  <p className="mb-1 text-[11px] font-semibold text-slate-500">{m.senderType === 'ADMIN' ? 'Admin' : 'Customer'} · {formatDateTime(m.createdAt)}</p>
+                  <p className="whitespace-pre-line">{m.body}</p>
+                </div>
+              ))}
+            </div>
+            {selectedTicket.status !== 'CLOSED' && (
+              <Field label="Reply to customer" hint="Sent by email, WhatsApp (when phone available) and in-app notification.">
+                <Textarea rows={4} value={ticketReply} onChange={(e) => setTicketReply(e.target.value)} />
+              </Field>
+            )}
+          </div>
+        )}
+      </Modal>
 
       {/* Edit user modal */}
       <Modal

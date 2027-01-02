@@ -352,17 +352,34 @@ export async function getCustomerDebts(
 }
 
 export async function getSupplierBalances(businessId: string, client: DbClient = prisma) {
-  const suppliers = await client.supplier.findMany({
-    where: { businessId, balance: { gt: 0 } },
-    orderBy: { balance: 'desc' },
-  });
-  return suppliers.map((s) => ({
-    id: s.id,
-    name: s.name,
-    phone: s.phone,
-    email: s.email,
-    balance: num(s.balance),
-  }));
+  const [suppliers, openPurchases] = await Promise.all([
+    client.supplier.findMany({ where: { businessId }, orderBy: { name: 'asc' } }),
+    client.purchase.findMany({
+      where: { businessId, deletedAt: null, supplierId: { not: null }, balanceDue: { gt: 0 } },
+      select: { supplierId: true, balanceDue: true },
+    }),
+  ]);
+  const openBySupplier = new Map<string, number>();
+  for (const p of openPurchases) {
+    if (!p.supplierId) continue;
+    openBySupplier.set(p.supplierId, roundMoney((openBySupplier.get(p.supplierId) ?? 0) + num(p.balanceDue)));
+  }
+  return suppliers
+    .map((s) => {
+      const openBalance = openBySupplier.get(s.id) ?? 0;
+      // Never hide an unpaid purchase just because the supplier balance was not updated.
+      const balance = Math.max(num(s.balance), openBalance);
+      return {
+        id: s.id,
+        name: s.name,
+        phone: s.phone,
+        email: s.email,
+        balance,
+        openPurchaseBalance: openBalance,
+      };
+    })
+    .filter((s) => s.balance > 0)
+    .sort((a, b) => b.balance - a.balance);
 }
 
 export async function getTrendingProducts(

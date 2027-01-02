@@ -105,45 +105,45 @@ export function Reports() {
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <div>
                 <p className="font-semibold">
-                  {data.profitCompleteness === 'estimated' ? 'Profit is estimated only' : 'Profit is incomplete'}
+                  {data.profitCompleteness === 'estimated' ? t('reports.profit_estimated_only') : t('reports.profit_incomplete')}
                 </p>
                 <p className="text-xs">{data.netProfitNote}</p>
                 {data.unknownCostSalesCount > 0 && (
-                  <p className="text-xs">{data.unknownCostSalesCount} sale(s) have unknown purchase costs.</p>
+                  <p className="text-xs">{data.unknownCostSalesCount} {t('reports.unknown_cost_count')}</p>
                 )}
               </div>
             </div>
           )}
 
           <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard label="Revenue (recorded)" value={money(data.revenue)} tone="blue" to="/sales" />
-            <StatCard label="Revenue with confirmed costs" value={money(data.confirmedRevenue)} tone="blue" />
+            <StatCard label={t('reports.revenue_recorded')} value={money(data.revenue)} tone="blue" to="/sales" />
+            <StatCard label={t('reports.revenue_confirmed')} value={money(data.confirmedRevenue)} tone="blue" />
             {data.estimatedRevenue > 0 && (
-              <StatCard label="Revenue with estimated costs" value={money(data.estimatedRevenue)} hint="Profit is estimated, not confirmed" tone="amber" />
+              <StatCard label={t('reports.revenue_estimated')} value={money(data.estimatedRevenue)} hint={t('common.not_confirmed')} tone="amber" />
             )}
             <StatCard
-              label="Revenue with unknown costs"
+              label={t('reports.revenue_unknown')}
               value={money(data.unknownCostRevenue)}
               hint={data.unknownCostSalesCount > 0 ? `${data.unknownCostSalesCount} sale(s) — profit not determined` : undefined}
               tone="amber"
             />
-            <StatCard label="Confirmed COGS" value={money(data.confirmedCogs)} tone="slate" />
-            {data.estimatedCogs > 0 && <StatCard label="Estimated COGS" value={money(data.estimatedCogs)} tone="amber" />}
+            <StatCard label={t('reports.confirmed_cogs')} value={money(data.confirmedCogs)} tone="slate" />
+            {data.estimatedCogs > 0 && <StatCard label={t('reports.estimated_cogs')} value={money(data.estimatedCogs)} tone="amber" />}
             <StatCard
-              label="Confirmed gross profit"
+              label={t('reports.confirmed_gross_profit')}
               value={money(data.confirmedGrossProfit)}
               tone={data.profitCompleteness === 'complete' ? 'green' : 'amber'}
-              hint={data.profitCompleteness === 'complete' ? undefined : 'Only includes sales with confirmed costs'}
+              hint={data.profitCompleteness === 'complete' ? undefined : t('reports.confirmed_only_note')}
             />
-            <StatCard label="Estimated gross profit" value={money(data.estimatedGrossProfit)} hint="Not confirmed" tone="amber" />
+            <StatCard label={t('reports.estimated_gross_profit')} value={money(data.estimatedGrossProfit)} hint={t('common.not_confirmed')} tone="amber" />
             <StatCard label={t('reports.operating_expenses')} value={money(data.expenses)} tone="slate" />
             <StatCard
-              label="Confirmed net profit"
+              label={t('reports.confirmed_net_profit')}
               value={money(data.confirmedNetProfit)}
-              hint={data.profitCompleteness === 'complete' ? undefined : 'Incomplete — excludes unknown-cost sales'}
+              hint={data.profitCompleteness === 'complete' ? undefined : t('common.incomplete')}
               tone={data.confirmedNetProfit >= 0 ? (data.profitCompleteness === 'complete' ? 'green' : 'amber') : 'red'}
             />
-            <StatCard label="Estimated net profit" value={money(data.estimatedNetProfit)} hint="Not confirmed" tone="amber" />
+            <StatCard label={t('reports.estimated_net_profit')} value={money(data.estimatedNetProfit)} hint={t('common.not_confirmed')} tone="amber" />
             <StatCard label="Money received" value={money(data.cashReceived)} tone="blue" to="/sales" />
             <StatCard label={t('reports.total_purchases')} value={money(data.purchases.total)} tone="slate" to="/purchases" />
             <StatCard label={t('reports.customer_debts')} value={money(data.customerDebts)} tone="amber" to="/debts" />

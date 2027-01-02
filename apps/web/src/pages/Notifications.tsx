@@ -48,7 +48,7 @@ export function Notifications() {
     <div>
       <PageHeader
         title={t('notifications.title')}
-        subtitle={unread > 0 ? `${unread} unread notification(s)` : 'All caught up'}
+        subtitle={unread > 0 ? `${unread} ${t('notifications.unread_count')}` : t('notifications.all_caught_up')}
         actions={
           <Button
             variant="secondary"
@@ -84,11 +84,11 @@ export function Notifications() {
                     <p className="text-sm text-slate-500">{n.message}</p>
                     <p className="mt-1 text-xs text-slate-400">
                       {formatDateTime(n.createdAt)}
-                      {actionPath ? ' · tap to review' : ''}
+                      {actionPath ? ` · ${t('notifications.tap_review')}` : ''}
                     </p>
                   </div>
                 </div>
-                {!n.readAt && <Badge tone="blue">New</Badge>}
+                {!n.readAt && <Badge tone="blue">{t('notifications.new')}</Badge>}
               </button>
             );
           })}

@@ -7,6 +7,11 @@ import { toPlain } from '../lib/serialize.js';
 import { requireAuth, requirePlatformAdmin } from '../middleware/auth.js';
 import * as adminService from '../services/admin.service.js';
 import { sendWhatsAppMessage } from '../services/whatsapp.service.js';
+import {
+  adminReplyToTicket,
+  listAllTickets,
+  updateTicketStatus,
+} from '../services/support.service.js';
 
 const router = Router();
 router.use(requireAuth, requirePlatformAdmin);
@@ -138,6 +143,50 @@ router.post(
       data: { status: 'PENDING', attempts: 0, lastError: null },
     });
     return ok(res, toPlain({ id: log.id, status: log.status }));
+  }),
+);
+
+// ── AI provider balance (admin only) ─────────────────────────────────────
+router.get(
+  '/ai/balance',
+  asyncHandler(async (_req, res) => ok(res, await adminService.getAdminAiBalance())),
+);
+
+// ── Support tickets ──────────────────────────────────────────────────────
+router.get(
+  '/support/tickets',
+  asyncHandler(async (req, res) => {
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    return ok(res, await listAllTickets({ status }));
+  }),
+);
+
+router.post(
+  '/support/tickets/:ticketId/reply',
+  asyncHandler(async (req, res) => {
+    const input = z
+      .object({
+        message: z.string().min(1),
+        sendEmail: z.boolean().optional(),
+        sendWhatsApp: z.boolean().optional(),
+      })
+      .parse(req.body);
+    const ticket = await adminReplyToTicket(req.params.ticketId, {
+      body: input.message,
+      senderUserId: req.user!.id,
+      senderName: req.user!.name || 'BenixMS Support',
+      sendEmail: input.sendEmail,
+      sendWhatsApp: input.sendWhatsApp,
+    });
+    return ok(res, ticket);
+  }),
+);
+
+router.patch(
+  '/support/tickets/:ticketId/status',
+  asyncHandler(async (req, res) => {
+    const input = z.object({ status: z.enum(['OPEN', 'ANSWERED', 'CLOSED']) }).parse(req.body);
+    return ok(res, await updateTicketStatus(req.params.ticketId, input.status));
   }),
 );
 

@@ -7,6 +7,7 @@ import { useAuth } from '../lib/auth';
 import { apiErrorMessage, formatDate, formatMoney } from '../lib/format';
 import { useI18n } from '../lib/i18n';
 import { Badge, Button, Card, EmptyState, ErrorText, Field, Input, Modal, PageHeader, Select, Spinner } from '../components/ui';
+import { QuickProductModal } from '../components/QuickProductModal';
 
 interface Line {
   productId: string;
@@ -34,6 +35,10 @@ export function Purchases() {
   const [productSearch, setProductSearch] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
+  const [quickProductOpen, setQuickProductOpen] = useState(false);
+  const [quickSupplierOpen, setQuickSupplierOpen] = useState(false);
+  const [supplierForm, setSupplierForm] = useState({ name: '', phone: '', email: '', address: '' });
+  const [supplierError, setSupplierError] = useState('');
 
   const { data: purchases = [], isLoading } = useQuery({
     queryKey: ['purchases', businessId],
@@ -61,13 +66,10 @@ export function Purchases() {
     );
   }, [products, productSearch]);
 
-  function addLine() {
-    const product = products.find((p: any) => p.id === pick);
-    if (!product) return;
+  function addProductLine(product: any) {
+    if (!product?.id) return;
     const costKnown = product.costStatus === 'confirmed' || product.costStatus === 'estimated';
-    const costStatus: Line['costStatus'] = costKnown
-      ? product.costStatus
-      : 'unknown';
+    const costStatus: Line['costStatus'] = costKnown ? product.costStatus : 'unknown';
     setLines((prev) => [
       ...prev,
       {
@@ -78,9 +80,33 @@ export function Purchases() {
         unit: product.unit ?? 'pcs',
       },
     ]);
+  }
+
+  function addLine() {
+    const product = products.find((p: any) => p.id === pick);
+    if (!product) return;
+    addProductLine(product);
     setPick('');
     setProductSearch('');
   }
+
+  const createSupplierMut = useMutation({
+    mutationFn: () =>
+      api.createSupplier(businessId!, {
+        name: supplierForm.name.trim(),
+        phone: supplierForm.phone.trim() || undefined,
+        email: supplierForm.email.trim() || undefined,
+        address: supplierForm.address.trim() || undefined,
+      }),
+    onSuccess: (supplier: any) => {
+      setSupplierId(supplier.id);
+      setQuickSupplierOpen(false);
+      setSupplierError('');
+      setSupplierForm({ name: '', phone: '', email: '', address: '' });
+      void qc.invalidateQueries({ queryKey: ['suppliers'] });
+    },
+    onError: (err) => setSupplierError(apiErrorMessage(err)),
+  });
 
   function updateLine(index: number, patch: Partial<Line>) {
     setLines((prev) => prev.map((line, i) => (i === index ? { ...line, ...patch } : line)));
@@ -177,7 +203,7 @@ export function Purchases() {
       <Modal
         open={open}
         onClose={() => setOpen(false)}
-        title="Receive stock"
+        title={t('purchases.receive_stock')}
         wide
         footer={
           <>
@@ -190,17 +216,29 @@ export function Purchases() {
       >
         <div className="space-y-3">
           <ErrorText>{error}</ErrorText>
-          <p className="text-xs text-slate-500">
-            Receiving stock creates a new purchase batch with its own cost. Existing purchase batches and costs are preserved.
-          </p>
+          <p className="text-xs text-slate-500">{t('purchases.receive_stock_hint')}</p>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label={t('purchases.supplier')}>
-              <Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
-                <option value="">—</option>
-                {suppliers.map((s: any) => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
-                ))}
-              </Select>
+              <div className="flex gap-1">
+                <Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className="min-w-0 flex-1">
+                  <option value="">—</option>
+                  {suppliers.map((s: any) => (
+                    <option key={s.id} value={s.id}>{s.name}</option>
+                  ))}
+                </Select>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="px-2 py-1"
+                  title="Quick add supplier"
+                  onClick={() => {
+                    setSupplierError('');
+                    setQuickSupplierOpen(true);
+                  }}
+                >
+                  <Plus className="h-4 w-4" />
+                </Button>
+              </div>
             </Field>
             <Field label="Purchase date">
               <Input type="date" value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} />
@@ -217,7 +255,7 @@ export function Purchases() {
             <Input
               value={productSearch}
               onChange={(e) => setProductSearch(e.target.value)}
-              placeholder="Search products by name, barcode or alias…"
+              placeholder={t('purchases.search_products')}
             />
             <div className="flex gap-2">
               <Select value={pick} onChange={(e) => setPick(e.target.value)}>
@@ -233,11 +271,18 @@ export function Purchases() {
               <Button variant="secondary" onClick={addLine} disabled={!pick}>
                 <Plus className="h-4 w-4" />
               </Button>
+              <Button
+                variant="secondary"
+                onClick={() => setQuickProductOpen(true)}
+                title="Quick add product"
+              >
+                <Plus className="h-4 w-4" /> New
+              </Button>
             </div>
           </div>
           {selectedProduct && selectedProduct.stockStatus !== 'known' && selectedProduct.stockStatus !== 'out_of_stock' && (
             <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
-              Previous stock for {selectedProduct.name} is unknown. The quantity you receive will be recorded, but total available stock will remain unknown until you count it.
+              {selectedProduct.name}: {t('purchases.previous_stock_unknown')}
             </p>
           )}
           {selectedProduct && selectedProduct.stockStatus === 'out_of_stock' && (
@@ -307,7 +352,7 @@ export function Purchases() {
                     )}
                     {unknownCost && (
                       <p className="mt-1 text-[11px] text-amber-600">
-                        The batch will be recorded without a confirmed cost; profit on future sales stays undetermined until you enter the cost.
+                        {t('purchases.cost_status_unknown_note')}
                       </p>
                     )}
                   </div>
@@ -342,6 +387,56 @@ export function Purchases() {
             </Field>
             <div className="flex items-end justify-end">
               <p className="text-base font-bold">{t('common.total')}: {formatMoney(total, currency)}</p>
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      <QuickProductModal
+        open={quickProductOpen}
+        initialName={productSearch.trim()}
+        onClose={() => setQuickProductOpen(false)}
+        onCreated={(product) => {
+          addProductLine(product);
+          void qc.invalidateQueries({ queryKey: ['products'] });
+        }}
+      />
+
+      <Modal
+        open={quickSupplierOpen}
+        onClose={() => setQuickSupplierOpen(false)}
+        title={t('purchases.quick_add_supplier')}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setQuickSupplierOpen(false)}>{t('common.cancel')}</Button>
+            <Button
+              loading={createSupplierMut.isPending}
+              onClick={() => createSupplierMut.mutate()}
+              disabled={!supplierForm.name.trim()}
+            >
+              {t('common.save')}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <ErrorText>{supplierError}</ErrorText>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <Field label={`${t('common.name')} *`}>
+                <Input autoFocus value={supplierForm.name} onChange={(e) => setSupplierForm({ ...supplierForm, name: e.target.value })} />
+              </Field>
+            </div>
+            <Field label={t('customers.phone')}>
+              <Input value={supplierForm.phone} onChange={(e) => setSupplierForm({ ...supplierForm, phone: e.target.value })} />
+            </Field>
+            <Field label={t('common.email')}>
+              <Input type="email" value={supplierForm.email} onChange={(e) => setSupplierForm({ ...supplierForm, email: e.target.value })} />
+            </Field>
+            <div className="sm:col-span-2">
+              <Field label="Address">
+                <Input value={supplierForm.address} onChange={(e) => setSupplierForm({ ...supplierForm, address: e.target.value })} />
+              </Field>
             </div>
           </div>
         </div>

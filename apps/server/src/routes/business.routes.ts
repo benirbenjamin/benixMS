@@ -67,7 +67,18 @@ import {
   effectivePriceForMonths,
   getSubscriptionState,
 } from '../services/subscription.service.js';
-import { initiatePayment, isBenixPayConfigured, verifyPayment } from '../services/benixpay.service.js';
+import {
+  initiatePayment as initiateFlutterwavePayment,
+  isFlutterwaveConfigured,
+  verifyPaymentByReference,
+} from '../services/flutterwave.service.js';
+import { convertCurrency } from '../services/exchange.service.js';
+import {
+  addUserReply,
+  createSupportTicket,
+  getTicketForUser,
+  listTicketsForUser,
+} from '../services/support.service.js';
 import { getSyncStatus, pullSync, pushSync } from '../services/sync.service.js';
 import { sendWhatsAppMessage } from '../services/whatsapp.service.js';
 import aiRouter from './ai.routes.js';
@@ -909,6 +920,72 @@ router.get(
   asyncHandler(async (req, res) => ok(res, await getLowStockProducts(bId(req)))),
 );
 
+// ── Support tickets (business user) ─────────────────────────────────────
+router.get(
+  '/support/tickets',
+  requirePermission('business.view'),
+  asyncHandler(async (req, res) => {
+    const tickets = await listTicketsForUser({
+      email: req.user!.email,
+      businessId: bId(req),
+      userId: req.user!.id,
+    });
+    return ok(res, tickets);
+  }),
+);
+
+router.post(
+  '/support/tickets',
+  requirePermission('business.view'),
+  asyncHandler(async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, any>;
+    const subject = String(body.subject ?? '').trim();
+    const message = String(body.message ?? '').trim();
+    if (!subject || !message) throw new ApiError(400, 'INVALID_TICKET', 'Subject and message are required');
+    const ticket = await createSupportTicket({
+      name: req.user!.name,
+      email: req.user!.email,
+      phone: body.phone ? String(body.phone) : req.business?.phone ?? undefined,
+      subject,
+      message,
+      businessId: bId(req),
+      userId: req.user!.id,
+    });
+    return created(res, ticket);
+  }),
+);
+
+router.get(
+  '/support/tickets/:ticketId',
+  requirePermission('business.view'),
+  asyncHandler(async (req, res) => {
+    const ticket = await getTicketForUser(req.params.ticketId, {
+      email: req.user!.email,
+      businessId: bId(req),
+      userId: req.user!.id,
+    });
+    return ok(res, ticket);
+  }),
+);
+
+router.post(
+  '/support/tickets/:ticketId/reply',
+  requirePermission('business.view'),
+  asyncHandler(async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, any>;
+    const message = String(body.message ?? '').trim();
+    if (!message) throw new ApiError(400, 'INVALID_REPLY', 'Message is required');
+    const ticket = await addUserReply(req.params.ticketId, {
+      body: message,
+      name: req.user!.name,
+      email: req.user!.email,
+      businessId: bId(req),
+      userId: req.user!.id,
+    });
+    return ok(res, ticket);
+  }),
+);
+
 // ── Notifications ────────────────────────────────────────────────────────
 router.get(
   '/notifications',
@@ -976,30 +1053,38 @@ router.post(
       state.subscription && state.subscription.planId === plan.id && state.subscription.customMonthlyPrice != null
         ? Number(state.subscription.customMonthlyPrice)
         : null;
-    const amount = effectivePriceForMonths(plan, months, customPrice);
+    const baseAmount = effectivePriceForMonths(plan, months, customPrice);
+    const requestedCurrency = String(
+      req.body?.currency ?? req.business!.currency ?? config.billing.baseCurrency,
+    ).toUpperCase();
+    const quote = await convertCurrency(baseAmount, config.billing.baseCurrency, requestedCurrency);
     const reference = `SUB-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-    const currency = config.benixpay.currency || req.business!.currency;
     const payment = await prisma.subscriptionPayment.create({
       data: {
         businessId: bId(req),
         planId: plan.id,
-        amount,
-        currency,
+        amount: quote.amount,
+        currency: quote.currency,
+        baseAmount: quote.baseAmount,
+        baseCurrency: quote.baseCurrency,
+        exchangeRate: quote.rate,
         months,
-        provider: 'BENIXPAY',
+        provider: 'FLUTTERWAVE',
         providerReference: reference,
         status: 'PENDING',
       },
     });
     try {
-      const init = await initiatePayment({
+      const init = await initiateFlutterwavePayment({
         reference,
-        amount,
-        currency,
+        amount: quote.amount,
+        currency: quote.currency,
         description: `${plan.name} subscription (${months} month(s))`,
         callbackUrl: `${config.appUrl}/subscription?reference=${reference}`,
         customerEmail: req.user!.email,
+        customerName: req.user!.name,
         customerPhone: req.business?.phone ?? undefined,
+        meta: { businessId: bId(req), planId: plan.id, months, baseAmount, baseCurrency: quote.baseCurrency },
       });
       await prisma.subscriptionPayment.update({
         where: { id: payment.id },
@@ -1008,9 +1093,9 @@ router.post(
       return created(res, {
         payment: toPlain(payment),
         reference: init.reference,
-        transactionId: init.transactionId,
         checkoutUrl: init.checkoutUrl,
         status: init.status,
+        quote,
       });
     } catch (err) {
       await prisma.subscriptionPayment
@@ -1022,14 +1107,34 @@ router.post(
 );
 
 router.get(
+  '/subscription/quote',
+  requirePermission('subscription.manage'),
+  asyncHandler(async (req, res) => {
+    const planId = String(req.query.planId ?? '');
+    const months = Math.max(1, Math.min(36, Number(req.query.months ?? 1)));
+    const currency = String(req.query.currency ?? req.business!.currency ?? config.billing.baseCurrency).toUpperCase();
+    const plan = await prisma.subscriptionPlan.findUnique({ where: { id: planId } });
+    if (!plan) throw new ApiError(404, 'PLAN_NOT_FOUND', 'Subscription plan not found');
+    const state = await getSubscriptionState(bId(req));
+    const customPrice =
+      state.subscription && state.subscription.planId === plan.id && state.subscription.customMonthlyPrice != null
+        ? Number(state.subscription.customMonthlyPrice)
+        : null;
+    const baseAmount = effectivePriceForMonths(plan, months, customPrice);
+    const quote = await convertCurrency(baseAmount, config.billing.baseCurrency, currency);
+    return ok(res, { planId: plan.id, months, ...quote });
+  }),
+);
+
+router.get(
   '/subscription/payments/:reference',
   requirePermission('subscription.manage'),
   asyncHandler(async (req, res) => {
     let payment = await findSubscriptionPayment(bId(req), req.params.reference);
     if (!payment) throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment not found');
-    if (payment.status === 'PENDING' && isBenixPayConfigured() && config.benixpay.verifyPath && payment.providerReference) {
+    if (payment.status === 'PENDING' && isFlutterwaveConfigured() && payment.providerReference) {
       try {
-        const verified = await verifyPayment(payment.providerReference);
+        const verified = await verifyPaymentByReference(payment.providerReference);
         if (verified.paid) {
           await completeSubscriptionPayment(payment.providerReference, verified.raw);
           payment = (await findSubscriptionPayment(bId(req), req.params.reference)) ?? payment;

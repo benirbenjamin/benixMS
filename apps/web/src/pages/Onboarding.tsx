@@ -27,7 +27,7 @@ export function Onboarding() {
     try {
       await api.createBusiness({ name, businessType, currency, language: lang, phone, address, defaultBranchName: 'Main' });
       await reload();
-      navigate('/', { replace: true });
+      navigate('/dashboard', { replace: true });
     } catch (err) {
       setError(apiErrorMessage(err));
     } finally {
@@ -44,7 +44,7 @@ export function Onboarding() {
             {memberships.length > 0 ? 'Create another business or continue to an existing one.' : 'Set up your business to start using BenixMS.'}
           </p>
           {memberships.length > 0 && businessId && (
-            <Button variant="secondary" className="mb-4 w-full" onClick={() => navigate('/')}>
+            <Button variant="secondary" className="mb-4 w-full" onClick={() => navigate('/dashboard')}>
               Continue to existing business
             </Button>
           )}

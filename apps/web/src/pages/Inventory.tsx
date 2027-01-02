@@ -31,8 +31,8 @@ const emptyForm = {
   costStatus: 'unknown' as 'confirmed' | 'estimated' | 'unknown',
   sellingPrice: '0',
   minStockLevel: '0',
-  stockStatus: 'known' as 'not_counted' | 'partially_counted' | 'known' | 'out_of_stock',
-  quantityOnHand: '0',
+  stockStatus: 'not_counted' as 'not_counted' | 'partially_counted' | 'known' | 'out_of_stock',
+  quantityOnHand: '',
   expiryDate: '',
   batchNumber: '',
   aliases: '',
@@ -172,7 +172,12 @@ export function Inventory() {
 
   const saveMut = useMutation({
     mutationFn: () => {
-      const hasCost = form.costStatus !== 'unknown' && form.purchasePrice !== '';
+      const hasCost = form.purchasePrice.trim() !== '';
+      const costStatus = hasCost
+        ? form.costStatus === 'unknown'
+          ? 'confirmed'
+          : form.costStatus
+        : 'unknown';
       const payload = {
         name: form.name,
         brandName: form.brandName.trim() || undefined,
@@ -181,9 +186,9 @@ export function Inventory() {
         barcode: form.barcode || undefined,
         unit: form.unit,
         purchasePrice: hasCost ? Number(form.purchasePrice) : undefined,
-        costStatus: form.costStatus,
+        costStatus,
         sellingPrice: Number(form.sellingPrice),
-        minStockLevel: Number(form.minStockLevel),
+        minStockLevel: Number(form.minStockLevel || 0),
         expiryDate: form.expiryDate || undefined,
         batchNumber: form.batchNumber || undefined,
         categoryName: form.categoryName.trim() || undefined,
@@ -196,7 +201,7 @@ export function Inventory() {
           : {
               stockStatus: form.stockStatus,
               quantityOnHand:
-                form.stockStatus === 'not_counted' ? undefined : Number(form.quantityOnHand || 0),
+                form.stockStatus === 'known' ? Number(form.quantityOnHand || 0) : undefined,
             }),
       };
       return editing
@@ -486,105 +491,132 @@ export function Inventory() {
         )}
       </Card>
 
-      <Modal
+            <Modal
         open={open}
         onClose={() => { setOpen(false); setEditing(null); }}
-        title={editing ? `${t('common.edit')} — ${editing.name}` : t('inventory.add_product')}
+        title={editing ? `${t('common.edit')} — ${editing.name}` : t('inventory.quick_add')}
         wide
         footer={
           <>
             <Button variant="secondary" onClick={() => { setOpen(false); setEditing(null); }}>{t('common.cancel')}</Button>
-            {formStep > 1 && (
-              <Button variant="secondary" onClick={() => setFormStep((s) => Math.max(1, s - 1))}>
-                Back
-              </Button>
-            )}
-            {formStep < 5 ? (
-              <Button
-                onClick={() => setFormStep((s) => Math.min(5, s + 1))}
-                disabled={formStep === 1 && !form.name.trim()}
-              >
-                Next
-              </Button>
-            ) : (
-              <Button loading={saveMut.isPending} onClick={() => saveMut.mutate()} disabled={!form.name}>
-                {editing ? t('common.save') : 'Save product'}
-              </Button>
-            )}
+            <Button loading={saveMut.isPending} onClick={() => saveMut.mutate()} disabled={!form.name.trim()}>
+              {t('common.save')}
+            </Button>
           </>
         }
       >
-        <div className="mb-4">
-          <div className="mb-2 flex flex-wrap items-center gap-1 text-[11px]">
-            {REGISTRATION_STEPS.map((label, index) => {
-              const step = index + 1;
-              return (
-                <button
-                  key={label}
-                  type="button"
-                  onClick={() => {
-                    if (editing || form.name.trim() || step === 1) setFormStep(step);
-                  }}
-                  className={`rounded-full px-2.5 py-1 font-medium ${
-                    step === formStep
-                      ? 'bg-brand-600 text-white'
-                      : step < formStep
-                        ? 'bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300'
-                        : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
-                  }`}
-                >
-                  {step}. {label}
-                </button>
-              );
-            })}
-          </div>
-          <div className="h-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-            <div className="h-full bg-brand-600 transition-all" style={{ width: `${(formStep / 5) * 100}%` }} />
-          </div>
-          <p className="mt-1 text-[11px] text-slate-400">Step {formStep} of 5 — only the essentials are required; you can skip what you don't know.</p>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="sm:col-span-2">
-            <ErrorText>{error}</ErrorText>
+        <div className="space-y-3">
+          <ErrorText>{error}</ErrorText>
+          <p className="text-xs text-slate-500">{t('inventory.only_name_required')}</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label={`${t('inventory.product_name')} *`}>
+              <Input
+                autoFocus
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                placeholder="Start typing the product name…"
+              />
+              {!editing && form.name.trim().length > 1 && (
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {products
+                    .filter((p: any) => p.name.toLowerCase().includes(form.name.trim().toLowerCase()) && p.name.toLowerCase() !== form.name.trim().toLowerCase())
+                    .slice(0, 4)
+                    .map((p: any) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600 hover:bg-brand-50 hover:text-brand-700 dark:bg-slate-800 dark:text-slate-300"
+                        onClick={() => openEdit(p)}
+                      >
+                        Existing: {p.name}
+                      </button>
+                    ))}
+                </div>
+              )}
+            </Field>
+            <Field label={t('inventory.category')} hint={t('inventory.new_category_hint')}>
+              <Combobox
+                value={form.categoryName}
+                onChange={(value) => setForm({ ...form, categoryName: value })}
+                options={categoryNames}
+                placeholder="e.g. Food"
+              />
+            </Field>
+            <Field label={t('inventory.unit')}>
+              <Input
+                list="inventory-units"
+                value={form.unit}
+                onChange={(e) => setForm({ ...form, unit: e.target.value })}
+                placeholder="pcs, kg, bottle, sack…"
+              />
+              <datalist id="inventory-units">
+                {UNITS.map((u) => (
+                  <option key={u.value} value={u.value}>{u.label}</option>
+                ))}
+              </datalist>
+            </Field>
+            <Field label={t('inventory.selling_price')}>
+              <Input type="number" min="0" step="any" value={form.sellingPrice} onChange={(e) => setForm({ ...form, sellingPrice: e.target.value })} />
+            </Field>
+            <Field label={`${t('inventory.purchase_price')} (${t('common.optional')})`} hint="Leave blank if you don't know the cost — it will never be treated as zero.">
+              <Input
+                type="number"
+                min="0"
+                step="any"
+                value={form.purchasePrice}
+                placeholder="Leave blank if unknown"
+                onChange={(e) => setForm({ ...form, purchasePrice: e.target.value })}
+              />
+            </Field>
+            {!editing ? (
+              <>
+                <Field label={`${t('inventory.stock')} (${t('common.status')})`} hint={t('inventory.stock_unknown_option')}>
+                  <Select
+                    value={form.stockStatus}
+                    onChange={(e) => setForm({ ...form, stockStatus: e.target.value as any })}
+                  >
+                    <option value="not_counted">{t('inventory.stock_unknown_option')}</option>
+                    <option value="known">{t('inventory.stock_known_option')}</option>
+                    <option value="out_of_stock">{t('inventory.stock_out_option')}</option>
+                  </Select>
+                </Field>
+                {form.stockStatus === 'known' && (
+                  <Field label={`Confirmed quantity (${form.unit || 'unit'})`}>
+                    <Input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={form.quantityOnHand}
+                      onChange={(e) => setForm({ ...form, quantityOnHand: e.target.value })}
+                    />
+                  </Field>
+                )}
+              </>
+            ) : (
+              <div className="sm:col-span-1 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500 dark:bg-slate-800/50">
+                Stock is changed from the <strong>Stock</strong> button in the table.
+              </div>
+            )}
           </div>
 
-          {formStep === 1 && (
-            <>
-              <div className="sm:col-span-2">
-                <Field label={t('inventory.product_name')}>
-                  <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Start typing the product name…" />
-                </Field>
-                {!editing && form.name.trim().length > 1 && (
-                  <div className="mt-1 flex flex-wrap gap-1">
-                    {products
-                      .filter((p: any) => p.name.toLowerCase().includes(form.name.trim().toLowerCase()) && p.name.toLowerCase() !== form.name.trim().toLowerCase())
-                      .slice(0, 5)
-                      .map((p: any) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600 hover:bg-brand-50 hover:text-brand-700 dark:bg-slate-800 dark:text-slate-300"
-                          onClick={() => openEdit(p)}
-                        >
-                          Existing: {p.name}
-                        </button>
-                      ))}
-                  </div>
-                )}
-              </div>
-              <Field label="Brand (optional)">
+          {form.purchasePrice.trim() !== '' && form.costStatus !== 'confirmed' && (
+            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={form.costStatus === 'estimated'}
+                onChange={(e) => setForm({ ...form, costStatus: e.target.checked ? 'estimated' : 'confirmed' })}
+              />
+              {t('inventory.cost_is_estimate')}
+            </label>
+          )}
+
+          <details className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+            <summary className="cursor-pointer text-xs font-semibold text-slate-600 dark:text-slate-300">
+              {t('inventory.more_options')}
+            </summary>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <Field label={t('inventory.brand')}>
                 <Input value={form.brandName} onChange={(e) => setForm({ ...form, brandName: e.target.value })} />
-              </Field>
-              <Field label={t('inventory.category')}>
-                <Combobox
-                  value={form.categoryName}
-                  onChange={(value) => setForm({ ...form, categoryName: value })}
-                  options={categoryNames}
-                  placeholder="e.g. Food"
-                />
-              </Field>
-              <Field label="Size / variation / description">
-                <Input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="e.g. 25 kg sack, 500 ml bottle" />
               </Field>
               <Field label={t('inventory.sku')}>
                 <Input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} />
@@ -592,105 +624,35 @@ export function Inventory() {
               <Field label={t('inventory.barcode')}>
                 <Input value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} />
               </Field>
-              <div className="sm:col-span-2">
-                <Field label={t('inventory.aliases')} hint="Comma-separated local names, e.g. Umuceri, Rice">
-                  <Input value={form.aliases} onChange={(e) => setForm({ ...form, aliases: e.target.value })} />
-                </Field>
-              </div>
-            </>
-          )}
-
-          {formStep === 2 && (
-            <>
-              <Field label={t('inventory.unit')} hint="Other custom units can be typed into the field.">
-                <Input
-                  list="benix-units"
-                  value={form.unit}
-                  onChange={(e) => setForm({ ...form, unit: e.target.value })}
-                  placeholder="pcs, kg, bottle, sack…"
-                />
-                <datalist id="benix-units">
-                  {UNITS.map((u) => (
-                    <option key={u.value} value={u.value}>{u.label}</option>
-                  ))}
-                </datalist>
-              </Field>
               <Field label={t('inventory.min_stock')}>
                 <Input type="number" min="0" value={form.minStockLevel} onChange={(e) => setForm({ ...form, minStockLevel: e.target.value })} />
               </Field>
               <Field label={t('inventory.expiry_date')}>
                 <Input type="date" value={form.expiryDate} onChange={(e) => setForm({ ...form, expiryDate: e.target.value })} />
               </Field>
-              <div className="sm:col-span-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500 dark:bg-slate-800/50">
-                Different units are never converted unless you define a package/bulk conversion in step 4.
+              <Field label="Size / variation / description">
+                <Input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="e.g. 25 kg sack, 500 ml bottle" />
+              </Field>
+              <div className="sm:col-span-2">
+                <Field label={t('inventory.aliases')} hint="Comma-separated local names, e.g. Umuceri, Rice">
+                  <Input value={form.aliases} onChange={(e) => setForm({ ...form, aliases: e.target.value })} />
+                </Field>
               </div>
-            </>
-          )}
-
-          {formStep === 3 && (
-            <>
-              <Field label="Purchase cost status">
-                <Select
-                  value={form.costStatus}
-                  onChange={(e) => setForm({ ...form, costStatus: e.target.value as any })}
-                >
-                  <option value="unknown">Unknown — I don't know the cost yet</option>
-                  <option value="confirmed">Confirmed — I know the actual cost</option>
-                  <option value="estimated">Estimated — approximately what I paid</option>
-                </Select>
-              </Field>
-              <Field
-                label={`${t('inventory.purchase_price')} (per ${form.unit || 'unit'})`}
-                hint={form.costStatus === 'unknown' ? 'You can skip this. Unknown cost is never treated as zero.' : undefined}
-              >
-                <Input
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={form.purchasePrice}
-                  disabled={form.costStatus === 'unknown'}
-                  placeholder={form.costStatus === 'unknown' ? 'Unknown' : '0'}
-                  onChange={(e) => setForm({ ...form, purchasePrice: e.target.value })}
-                />
-              </Field>
-              <div className="sm:col-span-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500 dark:bg-slate-800/50">
-                Later purchases can have different prices; every purchase batch keeps its own cost.
-              </div>
-            </>
-          )}
-
-          {formStep === 4 && (
-            <>
-              <Field label={`${t('inventory.selling_price')} (normal, per ${form.unit || 'unit'})`} hint="Actual sale price can be changed for each sale.">
-                <Input type="number" min="0" step="any" value={form.sellingPrice} onChange={(e) => setForm({ ...form, sellingPrice: e.target.value })} />
-              </Field>
               <div className="sm:col-span-2 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <div>
-                    <p className="text-xs font-semibold">Package / bulk units (optional)</p>
-                    <p className="text-[11px] text-slate-400">
-                      Define how many base units are in a package (e.g. 1 sack = 25 {form.unit}).
-                    </p>
+                    <p className="text-xs font-semibold">Package / bulk units</p>
+                    <p className="text-[11px] text-slate-400">Example: 1 sack = 25 {form.unit || 'kg'}.</p>
                   </div>
                   <Button
                     type="button"
                     variant="secondary"
                     className="px-2 py-1 text-xs"
-                    onClick={() =>
-                      setForm({
-                        ...form,
-                        conversions: [...form.conversions, { unit: '', factor: '' }],
-                      })
-                    }
+                    onClick={() => setForm({ ...form, conversions: [...form.conversions, { unit: '', factor: '' }] })}
                   >
                     <Plus className="h-3.5 w-3.5" /> Add unit
                   </Button>
                 </div>
-                {form.conversions.length === 0 && (
-                  <p className="text-xs text-slate-400">
-                    Example: add “sack” with 25 if your base unit is kg.
-                  </p>
-                )}
                 {form.conversions.map((row, index) => {
                   const factorNum = Number(row.factor || 0);
                   const baseSell = Number(form.sellingPrice || 0);
@@ -710,21 +672,10 @@ export function Inventory() {
                     <div key={index} className="mb-2 rounded-lg bg-slate-50 p-2 dark:bg-slate-800/50">
                       <div className="grid gap-2 sm:grid-cols-3">
                         <Field label="Unit name">
-                          <Input
-                            value={row.unit}
-                            placeholder="sack, box, dozen…"
-                            onChange={(e) => updateRow({ unit: e.target.value })}
-                          />
+                          <Input value={row.unit} placeholder="sack, box, dozen…" onChange={(e) => updateRow({ unit: e.target.value })} />
                         </Field>
                         <Field label={`Quantity in 1 ${row.unit.trim() || 'unit'} (${form.unit})`}>
-                          <Input
-                            type="number"
-                            min="0.000001"
-                            step="any"
-                            value={row.factor}
-                            placeholder={`e.g. 25`}
-                            onChange={(e) => updateRow({ factor: e.target.value })}
-                          />
+                          <Input type="number" min="0.000001" step="any" value={row.factor} placeholder="e.g. 25" onChange={(e) => updateRow({ factor: e.target.value })} />
                         </Field>
                         <Field label={`Price for whole ${unitLabel}`}>
                           <Input
@@ -736,10 +687,7 @@ export function Inventory() {
                             onChange={(e) => {
                               const whole = Number(e.target.value || 0);
                               if (factorNum > 0) {
-                                setForm({
-                                  ...form,
-                                  sellingPrice: String(Math.round((whole / factorNum) * 10000) / 10000),
-                                });
+                                setForm({ ...form, sellingPrice: String(Math.round((whole / factorNum) * 10000) / 10000) });
                               }
                             }}
                           />
@@ -758,9 +706,7 @@ export function Inventory() {
                         <button
                           type="button"
                           className="text-red-600 hover:underline"
-                          onClick={() =>
-                            setForm({ ...form, conversions: form.conversions.filter((_, i) => i !== index) })
-                          }
+                          onClick={() => setForm({ ...form, conversions: form.conversions.filter((_, i) => i !== index) })}
                         >
                           Remove
                         </button>
@@ -769,62 +715,11 @@ export function Inventory() {
                   );
                 })}
               </div>
-            </>
-          )}
-
-          {formStep === 5 && (
-            <>
-              {!editing ? (
-                <>
-                  <Field label="Stock status">
-                    <Select
-                      value={form.stockStatus}
-                      onChange={(e) => setForm({ ...form, stockStatus: e.target.value as any })}
-                    >
-                      <option value="known">I know my current stock</option>
-                      <option value="not_counted">I don't know my remaining stock</option>
-                      <option value="out_of_stock">The product is out of stock (confirmed 0)</option>
-                    </Select>
-                  </Field>
-                  {form.stockStatus === 'known' && (
-                    <Field label={`Confirmed quantity (${form.unit})`}>
-                      <Input
-                        type="number"
-                        min="0"
-                        step="any"
-                        value={form.quantityOnHand}
-                        onChange={(e) => setForm({ ...form, quantityOnHand: e.target.value })}
-                      />
-                    </Field>
-                  )}
-                </>
-              ) : (
-                <div className="sm:col-span-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500 dark:bg-slate-800/50">
-                  Stock status: <strong>{form.stockStatus}</strong>. Use the <strong>Stock</strong> button in the table to count or change stock (recorded as an adjustment).
-                </div>
-              )}
-              <div className="sm:col-span-2 rounded-lg border border-slate-200 p-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                <p className="font-semibold text-slate-700 dark:text-slate-200">Review</p>
-                <p className="mt-1">{form.name || 'Unnamed product'} · {form.unit} · sell {formatMoney(Number(form.sellingPrice || 0), currency)}</p>
-                <p>
-                  Cost: {form.costStatus === 'unknown' || form.purchasePrice === ''
-                    ? 'Unknown (profit will not be confirmed until cost is entered)'
-                    : `${formatMoney(Number(form.purchasePrice || 0), currency)} (${form.costStatus})`}
-                </p>
-                <p>
-                  Stock: {editing
-                    ? form.stockStatus
-                    : form.stockStatus === 'known'
-                      ? `${form.quantityOnHand || 0} ${form.unit} (confirmed)`
-                      : form.stockStatus === 'out_of_stock'
-                        ? 'Out of stock (confirmed 0)'
-                        : 'Unknown — not counted'}
-                </p>
-              </div>
-            </>
-          )}
+            </div>
+          </details>
         </div>
       </Modal>
+
 
       <Modal
         open={Boolean(adjusting)}

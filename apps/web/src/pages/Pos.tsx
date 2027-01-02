@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Barcode, Download, Plus, Search, Trash2 } from 'lucide-react';
-import { PAYMENT_METHODS, UNITS } from '@benixms/shared';
+import { PAYMENT_METHODS } from '@benixms/shared';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { apiErrorMessage, formatMoney } from '../lib/format';
 import { useI18n } from '../lib/i18n';
 import { Button, Card, EmptyState, ErrorText, Field, Input, Modal, PageHeader, Select, Spinner } from '../components/ui';
+import { QuickProductModal } from '../components/QuickProductModal';
 
 interface CartUnit {
   unit: string;
@@ -41,17 +42,11 @@ export function Pos() {
   const [discount, setDiscount] = useState('');
   const [error, setError] = useState('');
   const [receipt, setReceipt] = useState<any | null>(null);
-  const [quickOpen, setQuickOpen] = useState(false);
-  const [quickError, setQuickError] = useState('');
-  const [quickForm, setQuickForm] = useState({
-    name: '',
-    unit: 'pcs',
-    sellingPrice: '',
-    purchasePrice: '',
-    costStatus: 'unknown' as 'confirmed' | 'estimated' | 'unknown',
-    stockStatus: 'not_counted' as 'known' | 'not_counted' | 'out_of_stock',
-    quantityOnHand: '',
-  });
+  const [quickProductOpen, setQuickProductOpen] = useState(false);
+  const [quickProductName, setQuickProductName] = useState('');
+  const [customerModal, setCustomerModal] = useState<{ mode: 'create' | 'edit'; customer?: any } | null>(null);
+  const [customerForm, setCustomerForm] = useState({ name: '', phone: '', email: '', address: '' });
+  const [customerError, setCustomerError] = useState('');
 
   const { data: products = [], isLoading } = useQuery({
     queryKey: ['products', businessId, search],
@@ -104,38 +99,39 @@ export function Pos() {
     });
   }
 
-  const quickCreateMut = useMutation({
+  const customerMut = useMutation({
     mutationFn: () => {
-      const hasCost = quickForm.costStatus !== 'unknown' && quickForm.purchasePrice !== '';
-      return api.createProduct(businessId!, {
-        name: quickForm.name.trim(),
-        unit: quickForm.unit,
-        sellingPrice: Number(quickForm.sellingPrice || 0),
-        ...(hasCost ? { purchasePrice: Number(quickForm.purchasePrice) } : {}),
-        costStatus: quickForm.costStatus,
-        stockStatus: quickForm.stockStatus,
-        ...(quickForm.stockStatus === 'known'
-          ? { quantityOnHand: Number(quickForm.quantityOnHand || 0) }
-          : {}),
-      });
+      const payload = {
+        name: customerForm.name.trim(),
+        phone: customerForm.phone.trim() || undefined,
+        email: customerForm.email.trim() || undefined,
+        address: customerForm.address.trim() || undefined,
+      };
+      return customerModal?.mode === 'edit'
+        ? api.updateCustomer(businessId!, customerModal.customer.id, payload)
+        : api.createCustomer(businessId!, payload);
     },
-    onSuccess: (product: any) => {
-      setQuickOpen(false);
-      setQuickError('');
-      setQuickForm({
-        name: '',
-        unit: 'pcs',
-        sellingPrice: '',
-        purchasePrice: '',
-        costStatus: 'unknown',
-        stockStatus: 'not_counted',
-        quantityOnHand: '',
-      });
-      addProduct(product);
-      void queryClient.invalidateQueries({ queryKey: ['products'] });
+    onSuccess: (customer: any) => {
+      setCustomerId(customer.id ?? customerModal?.customer?.id ?? '');
+      setCustomerModal(null);
+      setCustomerError('');
+      setCustomerForm({ name: '', phone: '', email: '', address: '' });
+      void queryClient.invalidateQueries({ queryKey: ['customers'] });
     },
-    onError: (err) => setQuickError(apiErrorMessage(err)),
+    onError: (err) => setCustomerError(apiErrorMessage(err)),
   });
+
+  function openCustomerModal(mode: 'create' | 'edit') {
+    setCustomerError('');
+    const customer = mode === 'edit' ? (customers as any[]).find((c) => c.id === customerId) : null;
+    setCustomerForm({
+      name: customer?.name ?? '',
+      phone: customer?.phone ?? '',
+      email: customer?.email ?? '',
+      address: customer?.address ?? '',
+    });
+    setCustomerModal({ mode, customer });
+  }
 
   function updateLine(productId: string, patch: Partial<CartLine>) {
     setCart((prev) => prev.map((l) => (l.productId === productId ? { ...l, ...patch } : l)));
@@ -226,6 +222,15 @@ export function Pos() {
                   className="pl-9"
                 />
               </div>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setQuickProductName(search.trim());
+                  setQuickProductOpen(true);
+                }}
+              >
+                <Plus className="h-4 w-4" /> {t('pos.add_product')}
+              </Button>
             </div>
           </Card>
 
@@ -236,16 +241,15 @@ export function Pos() {
               <div className="py-4 text-center">
                 {search.trim().length > 1 ? (
                   <>
-                    <p className="mb-2 text-sm text-slate-500">No product matches “{search.trim()}”.</p>
+                    <p className="mb-2 text-sm text-slate-500">{t('pos.no_product_match')}: “{search.trim()}”</p>
                     <Button
                       variant="secondary"
                       onClick={() => {
-                        setQuickError('');
-                        setQuickForm((f) => ({ ...f, name: search.trim() }));
-                        setQuickOpen(true);
+                        setQuickProductName(search.trim());
+                        setQuickProductOpen(true);
                       }}
                     >
-                      <Plus className="h-4 w-4" /> Register this product
+                      <Plus className="h-4 w-4" /> {t('pos.add_and_sell')} “{search.trim()}”
                     </Button>
                   </>
                 ) : (
@@ -303,7 +307,7 @@ export function Pos() {
                         <p className="text-xs text-slate-400">
                           {l.stockKnown
                             ? `stock: ${l.stock} ${l.units[0]?.unit ?? l.unit}`
-                            : 'stock: unknown (not counted)'}
+                            : `stock: ${t('pos.stock_unknown')}`}
                         </p>
                         {l.costStatus !== 'confirmed' && (
                           <p className="text-[11px] text-amber-600">
@@ -377,12 +381,33 @@ export function Pos() {
                     <span>{formatMoney(total, currency)}</span>
                   </div>
                   <Field label={t('sales.select_customer')}>
-                    <Select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
-                      <option value="">{t('sales.walk_in_customer')}</option>
-                      {customers.map((c: any) => (
-                        <option key={c.id} value={c.id}>{c.name}</option>
-                      ))}
-                    </Select>
+                    <div className="flex gap-1">
+                      <Select value={customerId} onChange={(e) => setCustomerId(e.target.value)} className="min-w-0 flex-1">
+                        <option value="">{t('sales.walk_in_customer')}</option>
+                        {customers.map((c: any) => (
+                          <option key={c.id} value={c.id}>{c.name}{c.phone ? ` — ${c.phone}` : ''}</option>
+                        ))}
+                      </Select>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        className="px-2 py-1"
+                        onClick={() => openCustomerModal('create')}
+                        title="Quick add customer"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </Button>
+                      {customerId && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="px-2 py-1 text-xs"
+                          onClick={() => openCustomerModal('edit')}
+                        >
+                          Edit
+                        </Button>
+                      )}
+                    </div>
                   </Field>
                   <Field label={t('sales.payment_method')}>
                     <Select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
@@ -471,112 +496,60 @@ export function Pos() {
         })()}
       </Modal>
 
+            <QuickProductModal
+        open={quickProductOpen}
+        initialName={quickProductName}
+        onClose={() => setQuickProductOpen(false)}
+        onCreated={(product) => {
+          void queryClient.invalidateQueries({ queryKey: ['products'] });
+          addProduct(product);
+        }}
+      />
+
       <Modal
-        open={quickOpen}
-        onClose={() => setQuickOpen(false)}
-        title="Quick register product"
+        open={Boolean(customerModal)}
+        onClose={() => setCustomerModal(null)}
+        title={customerModal?.mode === 'edit' ? t('pos.edit_customer') : t('pos.quick_add_customer')}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setQuickOpen(false)}>{t('common.cancel')}</Button>
+            <Button variant="secondary" onClick={() => setCustomerModal(null)}>{t('common.cancel')}</Button>
             <Button
-              loading={quickCreateMut.isPending}
-              onClick={() => quickCreateMut.mutate()}
-              disabled={
-                !quickForm.name.trim() ||
-                (quickForm.stockStatus === 'known' && quickForm.quantityOnHand === '')
-              }
+              loading={customerMut.isPending}
+              onClick={() => customerMut.mutate()}
+              disabled={!customerForm.name.trim()}
             >
-              Save &amp; add to sale
+              {t('common.save')}
             </Button>
           </>
         }
       >
         <div className="space-y-3">
-          <ErrorText>{quickError}</ErrorText>
-          <p className="text-xs text-slate-500">
-            Register only what you know now. You can add the purchase cost or count stock later — unknown values are never treated as zero.
-          </p>
-          <Field label={t('inventory.product_name')}>
-            <Input
-              value={quickForm.name}
-              onChange={(e) => setQuickForm({ ...quickForm, name: e.target.value })}
-              placeholder="Product name"
-            />
-          </Field>
+          <ErrorText>{customerError}</ErrorText>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label={t('inventory.unit')}>
-              <Select value={quickForm.unit} onChange={(e) => setQuickForm({ ...quickForm, unit: e.target.value })}>
-                {UNITS.map((u) => (
-                  <option key={u.value} value={u.value}>{u.label}</option>
-                ))}
-              </Select>
-            </Field>
-            <Field label={`${t('inventory.selling_price')} (per ${quickForm.unit})`}>
-              <Input
-                type="number"
-                min="0"
-                step="any"
-                value={quickForm.sellingPrice}
-                onChange={(e) => setQuickForm({ ...quickForm, sellingPrice: e.target.value })}
-                placeholder="0"
-              />
-            </Field>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Purchase cost status">
-              <Select
-                value={quickForm.costStatus}
-                onChange={(e) =>
-                  setQuickForm({
-                    ...quickForm,
-                    costStatus: e.target.value as any,
-                    purchasePrice: e.target.value === 'unknown' ? '' : quickForm.purchasePrice,
-                  })
-                }
-              >
-                <option value="unknown">Unknown — I don't know the cost yet</option>
-                <option value="confirmed">Confirmed — I know the actual cost</option>
-                <option value="estimated">Estimated — approximately what I paid</option>
-              </Select>
-            </Field>
-            <Field label={`Purchase cost (per ${quickForm.unit})`} hint={quickForm.costStatus === 'unknown' ? 'Unknown cost is never treated as zero.' : undefined}>
-              <Input
-                type="number"
-                min="0"
-                step="any"
-                disabled={quickForm.costStatus === 'unknown'}
-                value={quickForm.purchasePrice}
-                placeholder={quickForm.costStatus === 'unknown' ? 'Unknown' : '0'}
-                onChange={(e) => setQuickForm({ ...quickForm, purchasePrice: e.target.value })}
-              />
-            </Field>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Current stock status">
-              <Select
-                value={quickForm.stockStatus}
-                onChange={(e) => setQuickForm({ ...quickForm, stockStatus: e.target.value as any })}
-              >
-                <option value="not_counted">I don't know my remaining stock</option>
-                <option value="known">I know my current stock</option>
-                <option value="out_of_stock">The product is out of stock (confirmed 0)</option>
-              </Select>
-            </Field>
-            {quickForm.stockStatus === 'known' && (
-              <Field label={`Confirmed quantity (${quickForm.unit})`}>
+            <div className="sm:col-span-2">
+              <Field label={`${t('common.name')} *`}>
                 <Input
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={quickForm.quantityOnHand}
-                  onChange={(e) => setQuickForm({ ...quickForm, quantityOnHand: e.target.value })}
-                  placeholder="0"
+                  autoFocus
+                  value={customerForm.name}
+                  onChange={(e) => setCustomerForm({ ...customerForm, name: e.target.value })}
                 />
               </Field>
-            )}
+            </div>
+            <Field label={t('customers.phone')}>
+              <Input value={customerForm.phone} onChange={(e) => setCustomerForm({ ...customerForm, phone: e.target.value })} />
+            </Field>
+            <Field label={t('common.email')}>
+              <Input type="email" value={customerForm.email} onChange={(e) => setCustomerForm({ ...customerForm, email: e.target.value })} />
+            </Field>
+            <div className="sm:col-span-2">
+              <Field label="Address">
+                <Input value={customerForm.address} onChange={(e) => setCustomerForm({ ...customerForm, address: e.target.value })} />
+              </Field>
+            </div>
           </div>
         </div>
       </Modal>
+
     </div>
   );
 }
