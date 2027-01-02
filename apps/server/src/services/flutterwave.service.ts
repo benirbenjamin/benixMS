@@ -43,13 +43,30 @@ function headers(): Record<string, string> {
 }
 
 function extractErrorMessage(raw: any, fallback: string): string {
-  return (
+  const errors = Array.isArray(raw?.errors)
+    ? raw.errors
+        .map((e: any) => (typeof e === 'string' ? e : e?.message ?? e?.error ?? JSON.stringify(e)))
+        .filter(Boolean)
+        .join('; ')
+    : '';
+  const base =
     raw?.message ??
     raw?.error?.message ??
     raw?.data?.message ??
     raw?.error ??
-    fallback
-  );
+    fallback;
+  return errors ? `${base}: ${errors}` : String(base);
+}
+
+/** Flutterwave requires an international phone number on the customer object. */
+function normalizePhone(raw: string | undefined | null): string {
+  let digits = String(raw ?? '').replace(/[^\d+]/g, '');
+  if (digits.startsWith('+')) digits = digits.slice(1);
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  if (!digits) return '250788000000';
+  if (digits.startsWith('0')) return `250${digits.slice(1)}`;
+  if (digits.length <= 9) return `250${digits}`;
+  return digits;
 }
 
 async function callFlutterwave(
@@ -92,23 +109,36 @@ export async function initiatePayment(input: FlutterwaveInitiateInput): Promise<
     );
   }
   const url = `${config.flutterwave.baseUrl.replace(/\/$/, '')}/payments`;
+  const appBase =
+    config.appUrl && config.appUrl.startsWith('http') && !config.appUrl.includes('localhost')
+      ? config.appUrl.replace(/\/$/, '')
+      : 'https://ms.benix.space';
+  const configuredRedirect = config.flutterwave.redirectUrl?.replace(/\/$/, '');
+  const redirectBase = configuredRedirect
+    ? configuredRedirect.endsWith('/subscription')
+      ? configuredRedirect
+      : `${configuredRedirect}/subscription`
+    : `${appBase}/subscription`;
+  const redirectUrl =
+    input.callbackUrl && !input.callbackUrl.includes('localhost')
+      ? input.callbackUrl
+      : `${redirectBase}${redirectBase.includes('?') ? '&' : '?'}reference=${encodeURIComponent(input.reference)}`;
   const body: Record<string, unknown> = {
     tx_ref: input.reference,
-    amount: input.amount,
-    currency: input.currency,
-    redirect_url:
-      input.callbackUrl ||
-      config.flutterwave.redirectUrl ||
-      `${config.appUrl}/subscription?reference=${encodeURIComponent(input.reference)}`,
+    // Flutterwave documents amount as a string in the Standard Payment payload.
+    amount: String(input.amount),
+    currency: input.currency.toUpperCase(),
+    redirect_url: redirectUrl,
     payment_options: config.flutterwave.paymentOptions,
     customer: {
       email: input.customerEmail || 'customer@benix.space',
       name: input.customerName || 'BenixMS customer',
-      ...(input.customerPhone ? { phonenumber: input.customerPhone } : {}),
+      phonenumber: normalizePhone(input.customerPhone),
     },
     customizations: {
       title: 'BenixMS',
       description: input.description || 'BenixMS subscription',
+      logo: `${appBase}/logo.svg`,
     },
     meta: input.meta ?? {},
   };
