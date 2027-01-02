@@ -61,27 +61,17 @@ export const config = {
     publicKey: env.FLUTTERWAVE_PUBLIC_KEY ?? '',
     secretKey: env.FLUTTERWAVE_SECRET_KEY ?? '',
     encryptionKey: env.FLUTTERWAVE_ENCRYPTION_KEY ?? '',
-    webhookHash: env.FLUTTERWAVE_WEBHOOK_HASH ?? '',
     baseUrl: env.FLUTTERWAVE_BASE_URL || 'https://api.flutterwave.com/v3',
     redirectUrl: env.FLUTTERWAVE_REDIRECT_URL ?? '',
     paymentOptions: env.FLUTTERWAVE_PAYMENT_OPTIONS || 'card,mobilemoney,banktransfer,ussd',
   },
   billing: {
     /** Platform plan prices are stored in this currency; other currencies use live conversion. */
-    baseCurrency: env.PLATFORM_BASE_CURRENCY || env.BENIXPAY_CURRENCY || 'RWF',
+    baseCurrency: env.PLATFORM_BASE_CURRENCY || 'RWF',
   },
   exchangeRate: {
     apiUrl: env.EXCHANGE_RATE_API_URL || 'https://open.er-api.com/v6/latest',
     cacheMinutes: Number(env.EXCHANGE_RATE_CACHE_MINUTES ?? 10),
-  },
-  benixpay: {
-    baseUrl: env.BENIXPAY_BASE_URL || 'https://benix.space',
-    apiKey: env.BENIXPAY_API_KEY ?? '',
-    apiSecret: env.BENIXPAY_API_SECRET ?? '',
-    initiatePath: env.BENIXPAY_INITIATE_PATH || '/api/v1/benixpay/checkout',
-    verifyPath: env.BENIXPAY_VERIFY_PATH ?? '',
-    webhookSecret: env.BENIXPAY_WEBHOOK_SECRET ?? '',
-    currency: env.BENIXPAY_CURRENCY ?? 'RWF',
   },
   whatsapp: {
     accessToken: env.WHATSAPP_ACCESS_TOKEN ?? '',

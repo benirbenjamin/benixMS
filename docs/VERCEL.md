@@ -46,15 +46,15 @@ So once `DATABASE_URL` is set in Vercel, **deploying automatically creates/updat
 | `DEEPSEEK_API_KEY` | optional | AI assistant |
 | `VISION_API_KEY`, `VISION_BASE_URL`, `VISION_MODEL` | optional | invoice/document OCR |
 | `SMTP_*` (Resend) | optional | `SMTP_HOST=smtp.resend.com`, `SMTP_PORT=587`, `SMTP_SECURE=false`, `SMTP_USERNAME=resend`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_FROM_NAME` |
-| `BENIXPAY_API_KEY` | for payments | BenixPay merchant secret key (`bp_sec_...` / `bp_test_sec_...`) |
-| `BENIXPAY_WEBHOOK_SECRET` | for payments | Webhook signing secret from the BenixPay dashboard |
-| `BENIXPAY_BASE_URL`, `BENIXPAY_INITIATE_PATH` | optional | Default `https://benix.space` and `/api/v1/benixpay/checkout` |
+| `FLUTTERWAVE_PUBLIC_KEY` | for payments | Flutterwave public key |
+| `FLUTTERWAVE_SECRET_KEY` | for payments | Flutterwave secret key |
+| `FLUTTERWAVE_BASE_URL`, `PLATFORM_BASE_CURRENCY` | optional | Default `https://api.flutterwave.com/v3` and `RWF` |
 
 Notes:
 - Do **not** set `ENABLE_WORKERS` on Vercel — serverless has no long-running worker; scheduled work runs via the cron endpoint and transactional emails are delivered inline.
 - For Neon/Supabase, set `DATABASE_URL` to the **direct (non-pooled)** connection string with `sslmode=require` so `prisma migrate deploy` works reliably during the build.
 - `PORT` is not needed on Vercel.
-- In the BenixPay merchant dashboard, set the webhook URL to `https://ms.benix.space/api/webhooks/benixpay` (signed events settle subscriptions automatically).
+- In the Flutterwave dashboard, set the webhook URL to `https://ms.benix.space/api/webhooks/flutterwave` (transactions are verified live before activation).
 
 ## 2) Domain
 

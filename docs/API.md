@@ -24,7 +24,7 @@ on failure. Business-scoped routes require `Authorization: Bearer <accessToken>`
 | --- | --- | --- |
 | GET | `/api/health` | liveness |
 | GET | `/api/plans` | active subscription plans |
-| POST | `/api/webhooks/benixpay` | payment webhook (signature verified when configured) |
+| POST | `/api/webhooks/flutterwave` | Flutterwave webhook (verified live with Flutterwave by transaction ID) |
 
 ## Businesses (user-level)
 
@@ -89,8 +89,8 @@ on failure. Business-scoped routes require `Authorization: Bearer <accessToken>`
 
 ### Subscription & notifications
 - `GET /subscription` — status, plan, access, limits, signed entitlement
-- `POST /subscription/payments` — `{ planId, months }` → initiates BenixPay payment
-- `GET /subscription/payments/:reference` — status (verifies with BenixPay when configured)
+- `POST /subscription/payments` — `{ planId, months, currency }` → initiates Flutterwave payment
+- `GET /subscription/payments/:reference` — status (verified live with Flutterwave)
 - `GET /notifications` · `POST /notifications/:id/read`
 
 ## Admin (`/api/admin`, platform admin only)
@@ -105,5 +105,5 @@ on failure. Business-scoped routes require `Authorization: Bearer <accessToken>`
 `INSUFFICIENT_STOCK`, `CUSTOMER_REQUIRED_FOR_CREDIT`, `CREDIT_LIMIT_EXCEEDED`,
 `UNIT_CONVERSION_MISSING`, `SUBSCRIPTION_EXPIRED` (402), `PLAN_LIMIT` (402), `DEVICE_LIMIT` (402),
 `ACCOUNT_SUSPENDED` (403), `SCHEDULE_NOT_FOUND`,
-`AI_NOT_CONFIGURED` (503), `VISION_NOT_CONFIGURED` (503), `BENIXPAY_NOT_CONFIGURED` (503),
+`AI_NOT_CONFIGURED` (503), `VISION_NOT_CONFIGURED` (503), `FLUTTERWAVE_NOT_CONFIGURED` (503), `FLUTTERWAVE_ERROR`, `FLUTTERWAVE_TIMEOUT`,
 `DRAFT_EXPIRED`.

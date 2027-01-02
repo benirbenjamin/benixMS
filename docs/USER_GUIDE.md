@@ -46,7 +46,7 @@ numbers. It respects your role: a cashier cannot use it to change purchase price
 ## Subscription
 
 - *Subscription* shows your plan, expiry date, remaining days and grace-period status.
-- Choose a duration (1, 3, 6 or 12 months) and a plan, then pay via BenixPay (when configured).
+- Choose a duration (1, 3, 6 or 12 months) and a plan, then pay via Flutterwave (multi-currency supported).
 - After expiry you have 14 days of grace with a reminder. After the grace period, new sales and
   purchases are blocked until renewal, but **your data is never deleted**.
 

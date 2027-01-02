@@ -8,7 +8,7 @@ No third-party gateway is required.
 | Event | Recipient | Trigger |
 | --- | --- | --- |
 | Invoice email + WhatsApp copy | Customer (customer phone) | **Sales → Email invoice** (email) or the WhatsApp icon on a sale |
-| Payment confirmation | Business owner phone (`Business.phone`) | Admin confirms a manual payment, or BenixPay settles a payment |
+| Payment confirmation | Business owner phone (`Business.phone`) | Admin confirms a manual payment, or Flutterwave settles a payment |
 | Admin follow-up message | Business owner phone | **Admin → Payments → Send message** |
 | WhatsApp test | Any number | **Admin → WhatsApp messages → Send test** |
 

@@ -13,7 +13,7 @@ Set these on the **server** (Vercel → Project → Settings → Environment Var
 FLUTTERWAVE_PUBLIC_KEY=FLWPUBK_TEST-your_public_key
 FLUTTERWAVE_SECRET_KEY=FLWSECK_TEST-your_secret_key
 FLUTTERWAVE_ENCRYPTION_KEY=
-FLUTTERWAVE_WEBHOOK_HASH=your-webhook-secret-hash
+
 FLUTTERWAVE_BASE_URL=https://api.flutterwave.com/v3
 FLUTTERWAVE_REDIRECT_URL=
 FLUTTERWAVE_PAYMENT_OPTIONS=card,mobilemoney,banktransfer,ussd
@@ -34,14 +34,13 @@ Use test keys first (`FLWSECK_TEST-...`), then replace them with live keys
 ## Webhook setup
 
 1. In Flutterwave Dashboard → **Settings → Webhooks**.
-2. Set the **Callback URL / Webhook URL** to:
+2. Set the **Webhook URL** to:
    ```
    https://ms.benix.space/api/webhooks/flutterwave
    ```
-3. Set a **Secret Hash** (any strong random string) and copy the exact same value into
-   `FLUTTERWAVE_WEBHOOK_HASH`.
-4. BenixMS checks the `verif-hash` header and then **verifies the transaction live** via
-   `GET /transactions/:id/verify` before activating a subscription. A forged webhook cannot activate a plan.
+3. No webhook hash/secret is required in the app. BenixMS never trusts the webhook body:
+   it always **verifies the transaction live** via `GET /transactions/:id/verify` and activates
+   the subscription only from the verified `tx_ref`. A forged webhook cannot activate a plan.
 
 ## Multi-currency & live conversion
 
@@ -76,6 +75,5 @@ Use test keys first (`FLWSECK_TEST-...`), then replace them with live keys
 
 ## Notes
 
-- The legacy `BENIXPAY_*` variables and webhook remain in code for backwards compatibility,
-  but new subscription checkouts use Flutterwave.
+- BenixPay has been completely removed; Flutterwave is the only subscription payment provider.
 - Never put Flutterwave secret keys in the web/mobile/desktop bundles.

@@ -18,7 +18,8 @@ ENTITLEMENT_SIGNING_SECRET=...
 APP_URL=https://your-web-domain.vercel.app
 DEEPSEEK_API_KEY=...
 SMTP_PASSWORD=...
-BENIXPAY_*=...            # see docs/BENIXPAY.md
+FLUTTERWAVE_SECRET_KEY=...  # see docs/FLUTTERWAVE.md
+FLUTTERWAVE_PUBLIC_KEY=...
 ENABLE_WORKERS=true
 ```
 
@@ -120,6 +121,6 @@ The Expo app uses `expo-sqlite` for local storage and the shared `SyncEngine` fo
 - [ ] Plans + admin seeded; admin password changed
 - [ ] Resend domain verified (SPF + DKIM) and `POST /api/admin/smtp/test` returns OK
 - [ ] `DEEPSEEK_API_KEY` and `VISION_*` set (if AI/document recognition is enabled)
-- [ ] BenixPay endpoints/credentials configured (otherwise payments return 503)
+- [ ] Flutterwave keys configured (otherwise payments return FLUTTERWAVE_NOT_CONFIGURED)
 - [ ] CORS: `APP_URL` matches the deployed web origin
 - [ ] HTTPS on all public endpoints

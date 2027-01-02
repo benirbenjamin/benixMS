@@ -1,4 +1,5 @@
 import { config } from '../config.js';
+import { requestJson } from '../lib/http-client.js';
 import { ApiError } from '../lib/errors.js';
 import { logger } from '../logger.js';
 
@@ -8,7 +9,7 @@ import { logger } from '../logger.js';
  * - Initiate: POST {base}/payments  -> { status, data: { link } }
  * - Verify by reference: GET {base}/transactions/verify_by_reference?tx_ref=...
  * - Verify by id: GET {base}/transactions/:id/verify
- * - Webhook: header `verif-hash` must equal FLUTTERWAVE_WEBHOOK_HASH.
+ * Payments are verified live with Flutterwave; no webhook hash secret is required in the app.
  */
 
 export function isFlutterwaveConfigured(): boolean {
@@ -41,26 +42,43 @@ function headers(): Record<string, string> {
   };
 }
 
-/** Never let an upstream provider hang a serverless function until the gateway times out. */
-async function fetchFlutterwave(url: string, init: RequestInit, timeoutMs = 10000): Promise<{ res: Response; raw: any }> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+function extractErrorMessage(raw: any, fallback: string): string {
+  return (
+    raw?.message ??
+    raw?.error?.message ??
+    raw?.data?.message ??
+    raw?.error ??
+    fallback
+  );
+}
+
+async function callFlutterwave(
+  url: string,
+  init: { method?: string; body?: unknown },
+  timeoutMs = 10000,
+): Promise<{ status: number; raw: any; text: string }> {
   try {
-    const res = await fetch(url, { ...init, signal: controller.signal });
-    const raw = await res.json().catch(() => null);
-    return { res, raw };
+    const res = await requestJson(url, {
+      method: init.method ?? 'GET',
+      headers: headers(),
+      body: init.body,
+      timeoutMs,
+    });
+    if (!res.raw && res.status >= 500) {
+      throw new Error(`Flutterwave returned HTTP ${res.status} without JSON`);
+    }
+    return { status: res.status, raw: res.raw, text: res.text };
   } catch (err) {
-    const aborted = err instanceof Error && (err.name === 'AbortError' || err.message.toLowerCase().includes('abort'));
-    logger.warn({ err, url, aborted }, 'Flutterwave request failed');
+    const message = err instanceof Error ? err.message : 'Network error';
+    logger.warn({ err, url }, 'Flutterwave request failed');
+    const timedOut = /timed out|timeout/i.test(message);
     throw new ApiError(
-      aborted ? 504 : 502,
-      aborted ? 'FLUTTERWAVE_TIMEOUT' : 'FLUTTERWAVE_UNREACHABLE',
-      aborted
+      timedOut ? 504 : 502,
+      timedOut ? 'FLUTTERWAVE_TIMEOUT' : 'FLUTTERWAVE_UNREACHABLE',
+      timedOut
         ? 'Flutterwave did not respond in time. Please try again in a moment.'
-        : 'Could not reach Flutterwave. Please check your connection and try again.',
+        : `Could not reach Flutterwave: ${message}`,
     );
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -93,18 +111,15 @@ export async function initiatePayment(input: FlutterwaveInitiateInput): Promise<
     },
     meta: input.meta ?? {},
   };
-  const { res, raw } = await fetchFlutterwave(url, {
-    method: 'POST',
-    headers: headers(),
-    body: JSON.stringify(body),
-  });
+  const { status, raw } = await callFlutterwave(url, { method: 'POST', body });
   const data = (raw ?? {}) as Record<string, any>;
-  if (!res.ok || data.status !== 'success' || !data.data?.link) {
-    logger.warn({ status: res.status, raw }, 'Flutterwave checkout failed');
+  if (status < 200 || status >= 300 || data.status !== 'success' || !data.data?.link) {
+    logger.warn({ status, raw }, 'Flutterwave checkout failed');
     const message =
-      data?.message ||
-      (res.status === 401 ? 'Flutterwave keys are invalid. Check FLUTTERWAVE_SECRET_KEY.' : 'Failed to initiate payment with Flutterwave');
-    throw new ApiError(502, 'FLUTTERWAVE_ERROR', message);
+      status === 401
+        ? 'Flutterwave rejected the secret key (401). Check FLUTTERWAVE_SECRET_KEY.'
+        : extractErrorMessage(raw, `Flutterwave error ${status}`);
+    throw new ApiError(502, 'FLUTTERWAVE_ERROR', message, { providerStatus: status, providerResponse: raw });
   }
   return {
     reference: input.reference,
@@ -126,13 +141,16 @@ export async function verifyPaymentByReference(
     throw new ApiError(503, 'FLUTTERWAVE_NOT_CONFIGURED', 'Flutterwave is not configured');
   }
   const url = `${config.flutterwave.baseUrl.replace(/\/$/, '')}/transactions/verify_by_reference?tx_ref=${encodeURIComponent(reference)}`;
-  const { res, raw } = await fetchFlutterwave(url, { method: 'GET', headers: headers() });
+  const { status, raw } = await callFlutterwave(url, { method: 'GET' });
   const data = (raw ?? {}) as Record<string, any>;
-  if (!res.ok) {
-    throw new ApiError(502, 'FLUTTERWAVE_ERROR', data?.message || 'Failed to verify Flutterwave payment');
+  if (status < 200 || status >= 300) {
+    throw new ApiError(502, 'FLUTTERWAVE_ERROR', extractErrorMessage(raw, 'Failed to verify Flutterwave payment'), {
+      providerStatus: status,
+      providerResponse: raw,
+    });
   }
-  const status = String(data?.data?.status ?? '').toUpperCase();
-  return { status: status || 'PENDING', paid: data?.status === 'success' && mapPaid(status), raw };
+  const txStatus = String(data?.data?.status ?? '').toUpperCase();
+  return { status: txStatus || 'PENDING', paid: data?.status === 'success' && mapPaid(txStatus), raw };
 }
 
 export async function verifyPaymentById(
@@ -142,21 +160,14 @@ export async function verifyPaymentById(
     throw new ApiError(503, 'FLUTTERWAVE_NOT_CONFIGURED', 'Flutterwave is not configured');
   }
   const url = `${config.flutterwave.baseUrl.replace(/\/$/, '')}/transactions/${encodeURIComponent(String(transactionId))}/verify`;
-  const { res, raw } = await fetchFlutterwave(url, { method: 'GET', headers: headers() });
+  const { status, raw } = await callFlutterwave(url, { method: 'GET' });
   const data = (raw ?? {}) as Record<string, any>;
-  if (!res.ok) {
-    throw new ApiError(502, 'FLUTTERWAVE_ERROR', data?.message || 'Failed to verify Flutterwave transaction');
+  if (status < 200 || status >= 300) {
+    throw new ApiError(502, 'FLUTTERWAVE_ERROR', extractErrorMessage(raw, 'Failed to verify Flutterwave transaction'), {
+      providerStatus: status,
+      providerResponse: raw,
+    });
   }
-  const status = String(data?.data?.status ?? '').toUpperCase();
-  return { status: status || 'PENDING', paid: data?.status === 'success' && mapPaid(status), raw };
-}
-
-/** Flutterwave webhooks carry the configured secret hash in the `verif-hash` header. */
-export function verifyWebhookHash(received: string | undefined): boolean {
-  const expected = config.flutterwave.webhookHash;
-  if (!expected) {
-    logger.warn('FLUTTERWAVE_WEBHOOK_HASH is not set; webhook verification skipped');
-    return true;
-  }
-  return Boolean(received) && received === expected;
+  const txStatus = String(data?.data?.status ?? '').toUpperCase();
+  return { status: txStatus || 'PENDING', paid: data?.status === 'success' && mapPaid(txStatus), raw };
 }

@@ -14,7 +14,7 @@ export function auditMutations(req: Request, res: Response, next: NextFunction) 
   if (
     !path.startsWith('/api') ||
     path.startsWith('/api/auth/') ||
-    path === '/api/webhooks/benixpay'
+    path === '/api/webhooks/flutterwave'
   ) {
     return next();
   }

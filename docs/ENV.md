@@ -26,17 +26,11 @@ All secrets live on the **server only**. Never put them in the web, desktop or m
 | `SMTP_PASSWORD` | for email | Resend API key |
 | `SMTP_FROM_EMAIL` | for email | Verified sender address |
 | `SMTP_FROM_NAME` | no | Sender display name |
-| `BENIXPAY_BASE_URL` | no | Default `https://benix.space` |
-| `BENIXPAY_API_KEY` | for payments | BenixPay merchant secret key (`bp_sec_...` / `bp_test_sec_...`) |
-| `BENIXPAY_API_SECRET` | no | Optional extra `X-API-Secret` header |
-| `BENIXPAY_INITIATE_PATH` | no | Default `/api/v1/benixpay/checkout` |
-| `BENIXPAY_VERIFY_PATH` | no | Optional status endpoint (payments settle via webhook by default) |
-| `BENIXPAY_WEBHOOK_SECRET` | for payments | Webhook signing secret; webhook URL `https://ms.benix.space/api/webhooks/benixpay` |
-| `BENIXPAY_CURRENCY` | no | Default `RWF` |
+
 | `FLUTTERWAVE_PUBLIC_KEY` | for payments | Flutterwave public key (`FLWPUBK_TEST-...` / `FLWPUBK-...`) |
 | `FLUTTERWAVE_SECRET_KEY` | for payments | Flutterwave secret key (`FLWSECK_TEST-...` / `FLWSECK-...`) |
 | `FLUTTERWAVE_ENCRYPTION_KEY` | no | Flutterwave encryption key (optional) |
-| `FLUTTERWAVE_WEBHOOK_HASH` | for payments | Secret hash configured in Flutterwave Dashboard → Webhooks; webhook URL `https://ms.benix.space/api/webhooks/flutterwave` |
+
 | `FLUTTERWAVE_BASE_URL` | no | Default `https://api.flutterwave.com/v3` |
 | `FLUTTERWAVE_REDIRECT_URL` | no | Optional payment return URL (defaults to `/subscription?reference=...`) |
 | `FLUTTERWAVE_PAYMENT_OPTIONS` | no | Default `card,mobilemoney,banktransfer,ussd` |
@@ -73,6 +67,5 @@ All secrets live on the **server only**. Never put them in the web, desktop or m
   point `VISION_*` at it. If no vision provider is configured, document upload returns `503
   VISION_NOT_CONFIGURED` and manual entry remains available.
 - **Resend**: verify your sender domain with the required SPF and DKIM records before sending.
-- **BenixPay**: legacy adapter in `docs/BENIXPAY.md`; subscriptions now use **Flutterwave** (`docs/FLUTTERWAVE.md`).
 - **Flutterwave**: see `docs/FLUTTERWAVE.md` for keys, webhook and multi-currency setup.
 - **WhatsApp**: see `docs/WHATSAPP.md` for the Meta app setup and template guide.

@@ -1,5 +1,6 @@
 import { roundMoney } from '@benixms/shared';
 import { config } from '../config.js';
+import { requestJson } from '../lib/http-client.js';
 import { ApiError } from '../lib/errors.js';
 import { logger } from '../logger.js';
 
@@ -53,17 +54,8 @@ export async function getExchangeRates(base = config.billing.baseCurrency): Prom
   lastAttemptAt = Date.now();
   const url = `${config.exchangeRate.apiUrl.replace(/\/$/, '')}/${encodeURIComponent(baseCurrency)}`;
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
-    let res: Response;
-    let json: unknown;
-    try {
-      res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
-      json = await res.json().catch(() => null);
-    } finally {
-      clearTimeout(timer);
-    }
-    const payload = json as {
+    const res = await requestJson(url, { headers: { Accept: 'application/json' }, timeoutMs: 8000 });
+    const payload = res.raw as {
       result?: string;
       rates?: Record<string, number>;
       time_last_update_utc?: string;

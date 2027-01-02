@@ -30,7 +30,7 @@ npm run test -w @benixms/server
     stock manager cannot read customer debts; accountant cannot record a sale; invalid args rejected;
     unknown tool rejected.
   - `pdf.test.ts` — invoice PDF generation produces a valid `%PDF-` buffer.
-  - `benixpay.test.ts` — unconfigured adapter refuses to call; webhook signature rejects unverified.
+
   - `schedule.test.ts` — automated report schedule due logic (daily/Monday/monthly).
 - `npm run build` — shared packages, server, and web app all compile cleanly.
 
@@ -48,7 +48,7 @@ npm run test -w @benixms/server
 ## Database-backed tests
 
 Tests that require PostgreSQL (full sale/purchase transactions, sync endpoints, email delivery,
-subscriptions, BenixPay) are not included as automated unit tests because they need a live database
+subscriptions, Flutterwave) are not included as automated unit tests because they need a live database
 and external credentials. To verify them against a real database:
 
 ```bash

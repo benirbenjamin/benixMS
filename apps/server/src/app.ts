@@ -15,9 +15,8 @@ import { requireAuth, requireBusiness } from './middleware/auth.js';
 import { createBusiness, listBusinesses } from './services/business.service.js';
 import { completeSubscriptionPayment, listPublicPlans } from './services/subscription.service.js';
 import { prisma } from './db.js';
-import { verifyWebhookSignature } from './services/benixpay.service.js';
 import { verifyWhatsAppSignature } from './services/whatsapp.service.js';
-import { verifyPaymentById, verifyWebhookHash } from './services/flutterwave.service.js';
+import { verifyPaymentById } from './services/flutterwave.service.js';
 import { getExchangeRates } from './services/exchange.service.js';
 import {
   addUserReply,
@@ -159,62 +158,31 @@ export function createApp() {
 
   app.use('/api/auth', authRouter);
 
-  // BenixPay webhook (X-BenixPay-Signature: t=...,v1=... HMAC-SHA256 verified when BENIXPAY_WEBHOOK_SECRET is set).
-  app.post(
-    '/api/webhooks/benixpay',
-    asyncHandler(async (req, res) => {
-      const raw = (req as unknown as { rawBody?: string }).rawBody ?? JSON.stringify(req.body ?? {});
-      const signature = (req.headers['x-benixpay-signature'] ?? req.headers['x-signature']) as
-        | string
-        | undefined;
-      if (config.benixpay.webhookSecret && !verifyWebhookSignature(raw, signature)) {
-        throw new ApiError(401, 'INVALID_SIGNATURE', 'Invalid webhook signature');
-      }
-      const body = (req.body ?? {}) as Record<string, any>;
-      const eventName = String(body.event ?? '').toLowerCase();
-      const data = (body.data ?? body) as Record<string, any>;
-      const reference =
-        data.order_reference ?? data.reference ?? body.order_reference ?? body.reference ?? body.payment_reference;
-      const status = String(data.status ?? body.status ?? '').toUpperCase();
-      const paid =
-        eventName === 'payment.successful' || ['PAID', 'SUCCESS', 'SUCCESSFUL', 'COMPLETED'].includes(status);
-      if (reference && paid) {
-        await completeSubscriptionPayment(String(reference), body);
-      }
-      return ok(res, { received: true });
-    }),
-  );
-
-  // Flutterwave webhook: verifies the configured secret hash, then confirms the transaction live.
+  // Flutterwave webhook: do NOT trust the payload for activation. We always verify the
+  // transaction live with Flutterwave by transaction id, then activate the exact verified tx_ref.
   app.post(
     '/api/webhooks/flutterwave',
     asyncHandler(async (req, res) => {
-      const signature = (req.headers['verif-hash'] ?? req.headers['Verif-Hash']) as string | undefined;
-      if (!verifyWebhookHash(signature)) {
-        throw new ApiError(401, 'INVALID_SIGNATURE', 'Invalid Flutterwave webhook hash');
-      }
       const body = (req.body ?? {}) as Record<string, any>;
-      const event = String(body.event ?? body['event.type'] ?? '').toLowerCase();
       const data = (body.data ?? body) as Record<string, any>;
-      const reference = data.tx_ref ?? data.txRef ?? data.reference;
-      const isCharge = event === 'charge.completed' || event === '' || event.includes('charge');
-      if (isCharge && reference) {
-        let paid = String(data.status ?? '').toLowerCase() === 'successful';
-        let raw: unknown = body;
-        if (data.id) {
-          try {
-            const verified = await verifyPaymentById(data.id);
-            paid = verified.paid;
-            raw = verified.raw;
-          } catch {
-            // Fall back to webhook status only if the live verification endpoint is unreachable.
+      const event = String(body.event ?? '').toLowerCase();
+      const transactionId = data.id ?? data.transaction_id ?? data.transactionId;
+      if (transactionId && (event === 'charge.completed' || event === '')) {
+        try {
+          const verified = await verifyPaymentById(transactionId);
+          const verifiedData = ((verified.raw as Record<string, any>)?.data ?? {}) as Record<string, any>;
+          const reference = verifiedData.tx_ref ?? data.tx_ref ?? data.reference;
+          if (verified.paid && reference) {
+            await completeSubscriptionPayment(String(reference), verified.raw);
           }
+        } catch (err) {
+          logger.warn({ err, transactionId }, 'Flutterwave webhook verification failed');
         }
-        if (paid) await completeSubscriptionPayment(String(reference), raw);
       }
       return res.status(200).json({ received: true });
     }),
   );
+
 
   // WhatsApp Cloud API webhook: verification handshake + delivery status updates.
   app.get('/api/webhooks/whatsapp', (req, res) => {

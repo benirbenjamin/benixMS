@@ -913,7 +913,7 @@ export function Admin() {
       >
         <div className="space-y-3">
           <p className="text-xs text-slate-500">
-            Record money received outside BenixPay (cash, mobile money, bank). The payment stays pending until you confirm it; confirmation activates the plan and sends the user the message.
+            Record money received outside Flutterwave (cash, mobile money, bank). The payment stays pending until you confirm it; confirmation activates the plan and sends the user the message.
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Plan">
