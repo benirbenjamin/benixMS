@@ -41,6 +41,29 @@ function headers(): Record<string, string> {
   };
 }
 
+/** Never let an upstream provider hang a serverless function until the gateway times out. */
+async function fetchFlutterwave(url: string, init: RequestInit, timeoutMs = 10000): Promise<{ res: Response; raw: any }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    const raw = await res.json().catch(() => null);
+    return { res, raw };
+  } catch (err) {
+    const aborted = err instanceof Error && (err.name === 'AbortError' || err.message.toLowerCase().includes('abort'));
+    logger.warn({ err, url, aborted }, 'Flutterwave request failed');
+    throw new ApiError(
+      aborted ? 504 : 502,
+      aborted ? 'FLUTTERWAVE_TIMEOUT' : 'FLUTTERWAVE_UNREACHABLE',
+      aborted
+        ? 'Flutterwave did not respond in time. Please try again in a moment.'
+        : 'Could not reach Flutterwave. Please check your connection and try again.',
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function initiatePayment(input: FlutterwaveInitiateInput): Promise<FlutterwaveInitiateResult> {
   if (!isFlutterwaveConfigured()) {
     throw new ApiError(
@@ -70,16 +93,18 @@ export async function initiatePayment(input: FlutterwaveInitiateInput): Promise<
     },
     meta: input.meta ?? {},
   };
-  const res = await fetch(url, { method: 'POST', headers: headers(), body: JSON.stringify(body) });
-  const raw = await res.json().catch(() => null);
+  const { res, raw } = await fetchFlutterwave(url, {
+    method: 'POST',
+    headers: headers(),
+    body: JSON.stringify(body),
+  });
   const data = (raw ?? {}) as Record<string, any>;
   if (!res.ok || data.status !== 'success' || !data.data?.link) {
     logger.warn({ status: res.status, raw }, 'Flutterwave checkout failed');
-    throw new ApiError(
-      502,
-      'FLUTTERWAVE_ERROR',
-      data?.message || 'Failed to initiate payment with Flutterwave',
-    );
+    const message =
+      data?.message ||
+      (res.status === 401 ? 'Flutterwave keys are invalid. Check FLUTTERWAVE_SECRET_KEY.' : 'Failed to initiate payment with Flutterwave');
+    throw new ApiError(502, 'FLUTTERWAVE_ERROR', message);
   }
   return {
     reference: input.reference,
@@ -101,8 +126,7 @@ export async function verifyPaymentByReference(
     throw new ApiError(503, 'FLUTTERWAVE_NOT_CONFIGURED', 'Flutterwave is not configured');
   }
   const url = `${config.flutterwave.baseUrl.replace(/\/$/, '')}/transactions/verify_by_reference?tx_ref=${encodeURIComponent(reference)}`;
-  const res = await fetch(url, { method: 'GET', headers: headers() });
-  const raw = await res.json().catch(() => null);
+  const { res, raw } = await fetchFlutterwave(url, { method: 'GET', headers: headers() });
   const data = (raw ?? {}) as Record<string, any>;
   if (!res.ok) {
     throw new ApiError(502, 'FLUTTERWAVE_ERROR', data?.message || 'Failed to verify Flutterwave payment');
@@ -118,8 +142,7 @@ export async function verifyPaymentById(
     throw new ApiError(503, 'FLUTTERWAVE_NOT_CONFIGURED', 'Flutterwave is not configured');
   }
   const url = `${config.flutterwave.baseUrl.replace(/\/$/, '')}/transactions/${encodeURIComponent(String(transactionId))}/verify`;
-  const res = await fetch(url, { method: 'GET', headers: headers() });
-  const raw = await res.json().catch(() => null);
+  const { res, raw } = await fetchFlutterwave(url, { method: 'GET', headers: headers() });
   const data = (raw ?? {}) as Record<string, any>;
   if (!res.ok) {
     throw new ApiError(502, 'FLUTTERWAVE_ERROR', data?.message || 'Failed to verify Flutterwave transaction');

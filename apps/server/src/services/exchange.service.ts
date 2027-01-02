@@ -53,18 +53,27 @@ export async function getExchangeRates(base = config.billing.baseCurrency): Prom
   lastAttemptAt = Date.now();
   const url = `${config.exchangeRate.apiUrl.replace(/\/$/, '')}/${encodeURIComponent(baseCurrency)}`;
   try {
-    const res = await fetch(url, { headers: { Accept: 'application/json' } });
-    const json = (await res.json().catch(() => null)) as {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    let res: Response;
+    let json: unknown;
+    try {
+      res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
+      json = await res.json().catch(() => null);
+    } finally {
+      clearTimeout(timer);
+    }
+    const payload = json as {
       result?: string;
       rates?: Record<string, number>;
       time_last_update_utc?: string;
       error?: string;
     } | null;
-    if (!res.ok || !json?.rates || json.result === 'error') {
-      throw new Error(json?.error ?? `Exchange rate provider error (${res.status})`);
+    if (!res.ok || !payload?.rates || payload.result === 'error') {
+      throw new Error(payload?.error ?? `Exchange rate provider error (${res.status})`);
     }
     const rates: Record<string, number> = {};
-    for (const [code, rate] of Object.entries(json.rates)) {
+    for (const [code, rate] of Object.entries(payload.rates)) {
       if (typeof rate === 'number' && Number.isFinite(rate) && rate > 0) rates[code.toUpperCase()] = rate;
     }
     rates[baseCurrency] = 1;
@@ -72,7 +81,7 @@ export async function getExchangeRates(base = config.billing.baseCurrency): Prom
       base: baseCurrency,
       rates,
       fetchedAt: Date.now(),
-      updatedAt: json.time_last_update_utc,
+      updatedAt: payload.time_last_update_utc,
     };
     cache.set(baseCurrency, entry);
     return { base: entry.base, rates: entry.rates, updatedAt: entry.updatedAt };
