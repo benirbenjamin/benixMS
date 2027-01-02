@@ -73,7 +73,15 @@ export function createApp() {
   app.use(auditMutations);
 
   app.get('/api/health', (_req, res) => {
-    res.json({ data: { status: 'ok', time: new Date().toISOString() } });
+    res.json({
+      data: {
+        status: 'ok',
+        time: new Date().toISOString(),
+        paymentProvider: 'flutterwave',
+        paymentClient: 'node-https',
+        build: '2026-01-02-flutterwave-json-errors',
+      },
+    });
   });
 
   // Scheduler endpoint for Vercel Cron / external cron (protected by CRON_SECRET).

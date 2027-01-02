@@ -83,7 +83,7 @@ export async function getExchangeRates(base = config.billing.baseCurrency): Prom
       return { base: cached.base, rates: cached.rates, updatedAt: cached.updatedAt };
     }
     throw new ApiError(
-      502,
+      424,
       'EXCHANGE_RATE_UNAVAILABLE',
       'Live currency conversion is temporarily unavailable. Please try again or pay in the default currency.',
     );

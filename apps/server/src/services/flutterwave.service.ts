@@ -72,8 +72,9 @@ async function callFlutterwave(
     const message = err instanceof Error ? err.message : 'Network error';
     logger.warn({ err, url }, 'Flutterwave request failed');
     const timedOut = /timed out|timeout/i.test(message);
+    // Avoid HTTP 502/504 here: Cloudflare/proxy layers may replace those with their own HTML page.
     throw new ApiError(
-      timedOut ? 504 : 502,
+      timedOut ? 408 : 424,
       timedOut ? 'FLUTTERWAVE_TIMEOUT' : 'FLUTTERWAVE_UNREACHABLE',
       timedOut
         ? 'Flutterwave did not respond in time. Please try again in a moment.'
@@ -119,7 +120,7 @@ export async function initiatePayment(input: FlutterwaveInitiateInput): Promise<
       status === 401
         ? 'Flutterwave rejected the secret key (401). Check FLUTTERWAVE_SECRET_KEY.'
         : extractErrorMessage(raw, `Flutterwave error ${status}`);
-    throw new ApiError(502, 'FLUTTERWAVE_ERROR', message, { providerStatus: status, providerResponse: raw });
+    throw new ApiError(400, 'FLUTTERWAVE_ERROR', message, { providerStatus: status, providerResponse: raw });
   }
   return {
     reference: input.reference,
@@ -144,7 +145,7 @@ export async function verifyPaymentByReference(
   const { status, raw } = await callFlutterwave(url, { method: 'GET' });
   const data = (raw ?? {}) as Record<string, any>;
   if (status < 200 || status >= 300) {
-    throw new ApiError(502, 'FLUTTERWAVE_ERROR', extractErrorMessage(raw, 'Failed to verify Flutterwave payment'), {
+    throw new ApiError(400, 'FLUTTERWAVE_ERROR', extractErrorMessage(raw, 'Failed to verify Flutterwave payment'), {
       providerStatus: status,
       providerResponse: raw,
     });
@@ -163,7 +164,7 @@ export async function verifyPaymentById(
   const { status, raw } = await callFlutterwave(url, { method: 'GET' });
   const data = (raw ?? {}) as Record<string, any>;
   if (status < 200 || status >= 300) {
-    throw new ApiError(502, 'FLUTTERWAVE_ERROR', extractErrorMessage(raw, 'Failed to verify Flutterwave transaction'), {
+    throw new ApiError(400, 'FLUTTERWAVE_ERROR', extractErrorMessage(raw, 'Failed to verify Flutterwave transaction'), {
       providerStatus: status,
       providerResponse: raw,
     });
